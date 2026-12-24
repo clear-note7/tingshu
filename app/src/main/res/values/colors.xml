@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_bg">#F5F3EE</color>
+    <color name="surface_card">#FFFFFF</color>
+    <color name="paper_bg">#FDFBF7</color>
+    <color name="pill_bg">#F1EFEA</color>
+    <color name="border_subtle">#E2DDD4</color>
+    <color name="brand_primary">#0F766E</color>
+    <color name="brand_dark">#115E59</color>
+    <color name="brand_soft">#CCFBF1</color>
+    <color name="ink_primary">#1C1917</color>
+    <color name="ink_secondary">#57534E</color>
+    <color name="ink_hint">#A8A29E</color>
+    <color name="danger_red">#DC2626</color>
+    <color name="white">#FFFFFF</color>
+</resources>

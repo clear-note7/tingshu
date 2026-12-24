@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Paper sheet -->
+    <path
+        android:fillColor="#FDFBF7"
+        android:pathData="M31,24 L65,24 L77,36 L77,84 C77,86.2 75.2,88 73,88 L35,88 C32.8,88 31,86.2 31,84 Z" />
+    <!-- Folded corner -->
+    <path
+        android:fillColor="#D1E7E4"
+        android:pathData="M65,24 L65,36 L77,36 Z" />
+    <!-- Soundwave bars on paper -->
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M42,50 L45,50 L45,64 L42,64 Z" />
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M49,42 L52,42 L52,72 L49,72 Z" />
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M56,47 L59,47 L59,67 L56,67 Z" />
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M63,52 L66,52 L66,62 L63,62 Z" />
+</vector>
