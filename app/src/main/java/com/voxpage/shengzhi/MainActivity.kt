@@ -105,6 +105,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var speechPitch = 1.0f
     private val voiceChoices = mutableListOf<Pair<String, Locale>>()
     private var selectedLocale: Locale = Locale.CHINA
+    private lateinit var spinnerWavQuality: Spinner
+    private lateinit var layoutWavProgress: LinearLayout
+    private lateinit var tvWavPercent: TextView
+    private lateinit var tvWavTime: TextView
+    private lateinit var progressWavExport: ProgressBar
+    private var selectedWavSampleRate: Int? = null
+    private var wavStartMs: Long = 0L
+    private val wavTimerRunnable = object : Runnable {
+        override fun run() {
+            if (layoutWavProgress.visibility == View.VISIBLE) {
+                val elapsed = (android.os.SystemClock.elapsedRealtime() - wavStartMs).toInt()
+                tvWavTime.text = formatMs(elapsed)
+                mainHandler.postDelayed(this, 250)
+            }
+        }
+    }
 
     // STT state
     private var speechRecognizer: SpeechRecognizer? = null
@@ -223,6 +239,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnCopy = findViewById(R.id.btnCopy)
         btnExportTxt = findViewById(R.id.btnExportTxt)
         btnExportPdf = findViewById(R.id.btnExportPdf)
+        spinnerWavQuality = findViewById(R.id.spinnerWavQuality)
+        layoutWavProgress = findViewById(R.id.layoutWavProgress)
+        tvWavPercent = findViewById(R.id.tvWavPercent)
+        tvWavTime = findViewById(R.id.tvWavTime)
+        progressWavExport = findViewById(R.id.progressWavExport)
+
+        val qualityLabels = listOf(
+            "原始引擎 PCM (默认)",
+            "无损高音质 · 48kHz 16-bit",
+            "无损标准 · 44.1kHz 16-bit"
+        )
+        val qAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, qualityLabels)
+        qAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerWavQuality.adapter = qAdapter
+        spinnerWavQuality.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                selectedWavSampleRate = when (pos) {
+                    1 -> 48000
+                    2 -> 44100
+                    else -> null
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
     }
 
     private fun setupVersionBadge() {
@@ -465,6 +505,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         engine.setPitch(speechPitch)
 
         val candidates = listOf(
+            "小露-超品质（温柔女声）" to Locale.SIMPLIFIED_CHINESE,
+            "小露-高品质（温柔女声）" to Locale.SIMPLIFIED_CHINESE,
             "中文（普通话）" to Locale.SIMPLIFIED_CHINESE,
             "中文（繁体）" to Locale.TRADITIONAL_CHINESE,
             "English (US)" to Locale.US,
@@ -665,6 +707,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         engine.setSpeechRate(speechRate)
         engine.setPitch(speechPitch)
 
+        wavStartMs = android.os.SystemClock.elapsedRealtime()
+        layoutWavProgress.visibility = View.VISIBLE
+        progressWavExport.progress = 0
+        tvWavPercent.text = "WAV 导出 0%"
+        tvWavTime.text = "00:00"
+        mainHandler.removeCallbacks(wavTimerRunnable)
+        mainHandler.post(wavTimerRunnable)
         setBusy(true, "正在离线合成 WAV 音频…")
         uiScope.launch {
             try {
@@ -672,13 +721,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     context = this@MainActivity,
                     tts = engine,
                     text = text,
-                    outputUri = uri
+                    outputUri = uri,
+                    targetSampleRate = selectedWavSampleRate
                 ) { cur, total ->
-                    setStatus("正在合成 WAV 音频（第 $cur / $total 段）…")
+                    val pct = ((cur * 100f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                    progressWavExport.progress = pct
+                    tvWavPercent.text = "WAV 导出 $pct% ($cur/$total)"
+                    setStatus("正在合成 WAV 音频（$pct%，第 $cur / $total 段）…")
                 }
-                setBusy(false, "WAV 音频导出完成")
+                progressWavExport.progress = 100
+                tvWavPercent.text = "WAV 导出 100%"
+                mainHandler.removeCallbacks(wavTimerRunnable)
+                setBusy(false, "WAV 音频导出完成（100%）")
                 toast("WAV 音频已保存")
             } catch (e: Exception) {
+                mainHandler.removeCallbacks(wavTimerRunnable)
+                layoutWavProgress.visibility = View.GONE
                 setBusy(false, "导出 WAV 失败：${e.message}")
                 toast("导出 WAV 失败：${e.message}")
             }

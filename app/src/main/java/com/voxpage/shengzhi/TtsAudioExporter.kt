@@ -9,6 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -20,7 +23,7 @@ object TtsAudioExporter {
         if (cleaned.isEmpty()) return emptyList()
 
         val result = mutableListOf<String>()
-        val paragraphs = cleaned.split(Regex("\\n+"))
+        val paragraphs = cleaned.split(Regex("\n+"))
         val current = StringBuilder()
 
         fun flush() {
@@ -69,6 +72,7 @@ object TtsAudioExporter {
         tts: TextToSpeech,
         text: String,
         outputUri: Uri,
+        targetSampleRate: Int? = null,
         onProgress: (current: Int, total: Int) -> Unit
     ) {
         val chunks = splitTextIntoChunks(text)
@@ -87,7 +91,12 @@ object TtsAudioExporter {
                 }
                 val chunkFile = File(tempDir, "chunk_$index.wav")
                 synthesizeSingleChunk(tts, chunk, chunkFile)
-                tempFiles.add(chunkFile)
+                val preparedFile = if (targetSampleRate != null) {
+                    resampleWavPcm16(chunkFile, File(tempDir, "chunk_rs_$index.wav"), targetSampleRate)
+                } else {
+                    chunkFile
+                }
+                tempFiles.add(preparedFile)
             }
 
             withContext(Dispatchers.IO) {
@@ -98,6 +107,101 @@ object TtsAudioExporter {
         } finally {
             tts.setOnUtteranceProgressListener(null)
             tempDir.deleteRecursively()
+        }
+    }
+
+    private fun resampleWavPcm16(src: File, dst: File, targetRate: Int): File {
+        if (!src.exists() || src.length() < 44) return src
+        RandomAccessFile(src, "r").use { raf ->
+            val header = ByteArray(12)
+            raf.readFully(header)
+            var channels = 1
+            var srcRate = 22050
+            var bits = 16
+            var dataOffset = -1L
+            var dataSize = 0L
+
+            val chunkHeader = ByteArray(8)
+            while (raf.filePointer + 8 <= raf.length()) {
+                raf.readFully(chunkHeader)
+                val id = String(chunkHeader, 0, 4, Charsets.US_ASCII)
+                val size = ByteBuffer.wrap(chunkHeader, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                if (id == "fmt " && size >= 16) {
+                    val fmt = ByteArray(16)
+                    raf.readFully(fmt)
+                    val bb = ByteBuffer.wrap(fmt).order(ByteOrder.LITTLE_ENDIAN)
+                    bb.short
+                    channels = bb.short.toInt() and 0xFFFF
+                    srcRate = bb.int
+                    bb.int
+                    bb.short
+                    bits = bb.short.toInt() and 0xFFFF
+                    val rem = size - 16
+                    if (rem > 0) raf.seek(raf.filePointer + rem)
+                } else if (id == "data") {
+                    dataOffset = raf.filePointer
+                    dataSize = minOf(size, raf.length() - dataOffset)
+                    break
+                } else {
+                    val skip = size + (size % 2)
+                    if (raf.filePointer + skip > raf.length()) break
+                    raf.seek(raf.filePointer + skip)
+                }
+            }
+            if (dataOffset < 0 || dataSize <= 0 || bits != 16 || srcRate <= 0 || srcRate == targetRate) {
+                return src
+            }
+
+            val pcm = ByteArray(dataSize.toInt())
+            raf.seek(dataOffset)
+            raf.readFully(pcm)
+
+            val ch = maxOf(1, channels)
+            val frames = pcm.size / (2 * ch)
+            if (frames <= 1) return src
+
+            val srcBuf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val ratio = srcRate.toDouble() / targetRate.toDouble()
+            val outFrames = maxOf(1, (frames / ratio).toInt())
+            val outDataSize = outFrames * ch * 2
+
+            val outHeader = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            outHeader.put("RIFF".toByteArray(Charsets.US_ASCII))
+            outHeader.putInt(36 + outDataSize)
+            outHeader.put("WAVE".toByteArray(Charsets.US_ASCII))
+            outHeader.put("fmt ".toByteArray(Charsets.US_ASCII))
+            outHeader.putInt(16)
+            outHeader.putShort(1)
+            outHeader.putShort(ch.toShort())
+            outHeader.putInt(targetRate)
+            outHeader.putInt(targetRate * ch * 2)
+            outHeader.putShort((ch * 2).toShort())
+            outHeader.putShort(16)
+            outHeader.put("data".toByteArray(Charsets.US_ASCII))
+            outHeader.putInt(outDataSize)
+
+            val outBuf = ByteBuffer.allocate(outDataSize).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until outFrames) {
+                val srcPos = i * ratio
+                val i0 = srcPos.toInt().coerceIn(0, frames - 1)
+                val i1 = minOf(i0 + 1, frames - 1)
+                val frac = srcPos - i0
+                for (c in 0 until ch) {
+                    val s0 = srcBuf.get(i0 * ch + c).toDouble()
+                    val s1 = srcBuf.get(i1 * ch + c).toDouble()
+                    val v = (s0 * (1.0 - frac) + s1 * frac)
+                        .toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                    outBuf.putShort(v)
+                }
+            }
+
+            dst.outputStream().use { fos ->
+                fos.write(outHeader.array())
+                fos.write(outBuf.array())
+            }
+            return dst
         }
     }
 
