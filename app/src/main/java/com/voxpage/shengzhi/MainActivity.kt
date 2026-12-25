@@ -1,6 +1,7 @@
 package com.voxpage.shengzhi
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -12,6 +13,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -20,11 +22,15 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
@@ -45,38 +51,55 @@ import java.io.InputStreamReader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // Views
+    // Header & Tabs
     private lateinit var tvVersion: TextView
+    private lateinit var btnTogglePanel: TextView
     private lateinit var tvCharCount: TextView
     private lateinit var tabDocToAudio: TextView
     private lateinit var tabAudioToDoc: TextView
     private lateinit var panelDocToAudio: LinearLayout
     private lateinit var panelAudioToDoc: LinearLayout
+    private var isDocToAudioTab = true
+    private var isPanelCollapsed = false
 
-    // Doc -> Audio views
+    // Text -> Audio views
     private lateinit var btnImportTxt: TextView
     private lateinit var btnImportPdf: TextView
     private lateinit var btnPaste: TextView
     private lateinit var btnClear: TextView
+    private lateinit var spinnerEngine: Spinner
+    private lateinit var spinnerEmotion: Spinner
     private lateinit var spinnerVoice: Spinner
     private lateinit var tvRate: TextView
     private lateinit var seekRate: SeekBar
     private lateinit var tvPitch: TextView
     private lateinit var seekPitch: SeekBar
+    private lateinit var tvEmotionIntensity: TextView
+    private lateinit var seekEmotionIntensity: SeekBar
+    private lateinit var cbTapToPlay: CheckBox
     private lateinit var btnSpeak: TextView
     private lateinit var btnExportWav: TextView
+    private lateinit var btnExportM4a: TextView
     private lateinit var btnTtsBack15: TextView
     private lateinit var btnTtsBack5: TextView
     private lateinit var btnTtsForward5: TextView
     private lateinit var btnTtsForward15: TextView
+    private lateinit var spinnerWavQuality: Spinner
+    private lateinit var spinnerSampleRate: Spinner
+    private lateinit var spinnerBitrate: Spinner
+    private lateinit var layoutWavProgress: LinearLayout
+    private lateinit var tvWavPercent: TextView
+    private lateinit var tvWavTime: TextView
+    private lateinit var progressWavExport: ProgressBar
 
-    // Audio -> Doc views
+    // Audio -> Text views
     private lateinit var btnDictate: TextView
     private lateinit var btnImportAudio: TextView
     private lateinit var cbContinuous: CheckBox
@@ -94,16 +117,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnAudioSpeed: TextView
     private lateinit var btnInsertTimestamp: TextView
 
-    // Shared Workspace & Export views
+    // Shared Workspace, Fast-Scroll & Export views
     private lateinit var progressBusy: ProgressBar
     private lateinit var tvStatus: TextView
     private lateinit var etTitle: EditText
     private lateinit var etContent: EditText
+    private lateinit var fastScrollTrack: FrameLayout
+    private lateinit var fastScrollThumb: TextView
+    private lateinit var tvFastScrollBubble: TextView
     private lateinit var btnCopy: TextView
     private lateinit var btnExportTxt: TextView
     private lateinit var btnExportPdf: TextView
 
-    // TTS state
+    // TTS & Voice / Emotion state
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var isSpeaking = false
@@ -118,22 +144,46 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var ttsBaseCharsPerSec = 4.6f
     private var speechRate = 1.0f
     private var speechPitch = 1.0f
-    private val voiceChoices = mutableListOf<Pair<String, Locale>>()
-    private var selectedLocale: Locale = Locale.CHINA
-    private lateinit var spinnerWavQuality: Spinner
-    private lateinit var layoutWavProgress: LinearLayout
-    private lateinit var tvWavPercent: TextView
-    private lateinit var tvWavTime: TextView
-    private lateinit var progressWavExport: ProgressBar
-    private var selectedWavSampleRate: Int? = null
+    private var emotionIntensity = 0.5f
+    private var selectedEmotion: EmotionStyle = EmotionStyle.NEUTRAL
+
+    private var engineChoices = listOf<Pair<String, String?>>()
+    private var selectedEnginePackage: String? = null
+    private var suppressEngineSelect = false
+
+    private var voicePresets = listOf<VoicePreset>()
+    private var selectedPreset: VoicePreset = VoiceProfileManager.buildCuratedPresets().first()
+    private var selectedLocale: Locale = Locale.SIMPLIFIED_CHINESE
+
+    // Export audio parameters (Sample rate: 44100 / 48000; Bitrate: 128 / 192 / 256 / 320 kbps)
+    private val sampleRateOptions = listOf(44100, 48000)
+    private val bitrateOptions = listOf(128, 192, 256, 320)
+    private var selectedSampleRate = 44100
+    private var selectedBitrateKbps = 192
+    private var selectedWavSampleRate: Int? = 44100
+    private var syncingSampleRate = false
+
     private var wavStartMs: Long = 0L
     private val wavTimerRunnable = object : Runnable {
         override fun run() {
             if (layoutWavProgress.visibility == View.VISIBLE) {
-                val elapsed = (android.os.SystemClock.elapsedRealtime() - wavStartMs).toInt()
+                val elapsed = (SystemClock.elapsedRealtime() - wavStartMs).toInt()
                 tvWavTime.text = formatMs(elapsed)
                 mainHandler.postDelayed(this, 250)
             }
+        }
+    }
+
+    // Fast-scroll rectangular thumb state
+    private var isDraggingFastScroll = false
+    private val hideFastScrollRunnable = Runnable {
+        if (!isDraggingFastScroll) {
+            fastScrollTrack.animate().alpha(0f).setDuration(220).withEndAction {
+                if (!isDraggingFastScroll) {
+                    fastScrollTrack.visibility = View.GONE
+                    fastScrollTrack.alpha = 1f
+                }
+            }.start()
         }
     }
 
@@ -189,6 +239,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (uri != null) saveWavFile(uri)
     }
 
+    private val createM4aLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/mp4")) { uri ->
+        if (uri != null) saveM4aFile(uri)
+    }
+
     private val requestMicLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             startVoiceDictation()
@@ -208,12 +262,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setupDocToAudioControls()
         setupAudioToDocControls()
         setupEditorAndExports()
+        setupTapToPlayAndFastScroll()
 
-        tts = TextToSpeech(this, this)
+        initTtsEngine(null)
+    }
+
+    private fun initTtsEngine(enginePackage: String?) {
+        ttsReady = false
+        tts?.stop()
+        tts?.shutdown()
+        selectedEnginePackage = enginePackage
+        tts = if (enginePackage.isNullOrBlank()) {
+            TextToSpeech(this, this)
+        } else {
+            TextToSpeech(this, this, enginePackage)
+        }
     }
 
     private fun bindViews() {
         tvVersion = findViewById(R.id.tvVersion)
+        btnTogglePanel = findViewById(R.id.btnTogglePanel)
         tvCharCount = findViewById(R.id.tvCharCount)
         tabDocToAudio = findViewById(R.id.tabDocToAudio)
         tabAudioToDoc = findViewById(R.id.tabAudioToDoc)
@@ -224,17 +292,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnImportPdf = findViewById(R.id.btnImportPdf)
         btnPaste = findViewById(R.id.btnPaste)
         btnClear = findViewById(R.id.btnClear)
+        spinnerEngine = findViewById(R.id.spinnerEngine)
+        spinnerEmotion = findViewById(R.id.spinnerEmotion)
         spinnerVoice = findViewById(R.id.spinnerVoice)
         tvRate = findViewById(R.id.tvRate)
         seekRate = findViewById(R.id.seekRate)
         tvPitch = findViewById(R.id.tvPitch)
         seekPitch = findViewById(R.id.seekPitch)
+        tvEmotionIntensity = findViewById(R.id.tvEmotionIntensity)
+        seekEmotionIntensity = findViewById(R.id.seekEmotionIntensity)
+        cbTapToPlay = findViewById(R.id.cbTapToPlay)
         btnSpeak = findViewById(R.id.btnSpeak)
         btnExportWav = findViewById(R.id.btnExportWav)
+        btnExportM4a = findViewById(R.id.btnExportM4a)
         btnTtsBack15 = findViewById(R.id.btnTtsBack15)
         btnTtsBack5 = findViewById(R.id.btnTtsBack5)
         btnTtsForward5 = findViewById(R.id.btnTtsForward5)
         btnTtsForward15 = findViewById(R.id.btnTtsForward15)
+        spinnerWavQuality = findViewById(R.id.spinnerWavQuality)
+        spinnerSampleRate = findViewById(R.id.spinnerSampleRate)
+        spinnerBitrate = findViewById(R.id.spinnerBitrate)
+        layoutWavProgress = findViewById(R.id.layoutWavProgress)
+        tvWavPercent = findViewById(R.id.tvWavPercent)
+        tvWavTime = findViewById(R.id.tvWavTime)
+        progressWavExport = findViewById(R.id.progressWavExport)
 
         btnDictate = findViewById(R.id.btnDictate)
         btnImportAudio = findViewById(R.id.btnImportAudio)
@@ -257,30 +338,93 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvStatus = findViewById(R.id.tvStatus)
         etTitle = findViewById(R.id.etTitle)
         etContent = findViewById(R.id.etContent)
+        fastScrollTrack = findViewById(R.id.fastScrollTrack)
+        fastScrollThumb = findViewById(R.id.fastScrollThumb)
+        tvFastScrollBubble = findViewById(R.id.tvFastScrollBubble)
         btnCopy = findViewById(R.id.btnCopy)
         btnExportTxt = findViewById(R.id.btnExportTxt)
         btnExportPdf = findViewById(R.id.btnExportPdf)
-        spinnerWavQuality = findViewById(R.id.spinnerWavQuality)
-        layoutWavProgress = findViewById(R.id.layoutWavProgress)
-        tvWavPercent = findViewById(R.id.tvWavPercent)
-        tvWavTime = findViewById(R.id.tvWavTime)
-        progressWavExport = findViewById(R.id.progressWavExport)
 
+        // Setup Emotion Spinner
+        val emotionLabels = EmotionStyle.values().map { it.displayName }
+        val eAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, emotionLabels)
+        eAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerEmotion.adapter = eAdapter
+        spinnerEmotion.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                selectedEmotion = EmotionStyle.values()[pos]
+                if (isSpeaking) {
+                    val cur = getCurrentTtsOffset(etContent.text.length)
+                    startSpeaking(cur)
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        // Setup WAV Quality Spinner
         val qualityLabels = listOf(
-            "原始引擎 PCM (默认)",
+            "按下方采样率无损输出 (默认)",
             "无损高音质 · 48kHz 16-bit",
-            "无损标准 · 44.1kHz 16-bit"
+            "无损标准 · 44.1kHz 16-bit",
+            "原始引擎 PCM"
         )
         val qAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, qualityLabels)
         qAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerWavQuality.adapter = qAdapter
         spinnerWavQuality.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                selectedWavSampleRate = when (pos) {
-                    1 -> 48000
-                    2 -> 44100
-                    else -> null
+                if (syncingSampleRate) return
+                syncingSampleRate = true
+                when (pos) {
+                    1 -> {
+                        selectedSampleRate = 48000
+                        selectedWavSampleRate = 48000
+                        spinnerSampleRate.setSelection(1)
+                    }
+                    2 -> {
+                        selectedSampleRate = 44100
+                        selectedWavSampleRate = 44100
+                        spinnerSampleRate.setSelection(0)
+                    }
+                    3 -> {
+                        selectedWavSampleRate = null
+                    }
+                    else -> {
+                        selectedWavSampleRate = selectedSampleRate
+                    }
                 }
+                syncingSampleRate = false
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        // Setup Sample Rate Spinner (44100 / 48000 Hz)
+        val srLabels = sampleRateOptions.map { "$it Hz" }
+        val srAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, srLabels)
+        srAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerSampleRate.adapter = srAdapter
+        spinnerSampleRate.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                selectedSampleRate = sampleRateOptions[pos]
+                if (!syncingSampleRate) {
+                    syncingSampleRate = true
+                    selectedWavSampleRate = selectedSampleRate
+                    spinnerWavQuality.setSelection(if (selectedSampleRate == 48000) 1 else 2)
+                    syncingSampleRate = false
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        // Setup Bitrate Spinner (128 / 192 / 256 / 320 kbps)
+        val brLabels = bitrateOptions.map { "$it kbps" }
+        val brAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, brLabels)
+        brAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerBitrate.adapter = brAdapter
+        spinnerBitrate.setSelection(1) // Default 192 kbps
+        spinnerBitrate.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                selectedBitrateKbps = bitrateOptions[pos]
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
@@ -288,17 +432,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.01"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.04"
         } catch (_: Exception) {
-            "1.0.01"
+            "1.0.04"
         }
         tvVersion.text = "v$ver"
     }
 
+    private fun applyPanelVisibility() {
+        if (isPanelCollapsed) {
+            panelDocToAudio.visibility = View.GONE
+            panelAudioToDoc.visibility = View.GONE
+            btnTogglePanel.text = "展开面板"
+        } else {
+            panelDocToAudio.visibility = if (isDocToAudioTab) View.VISIBLE else View.GONE
+            panelAudioToDoc.visibility = if (isDocToAudioTab) View.GONE else View.VISIBLE
+            btnTogglePanel.text = "收起面板"
+        }
+    }
+
     private fun setupTabs() {
         fun selectTab(docToAudio: Boolean) {
-            panelDocToAudio.visibility = if (docToAudio) View.VISIBLE else View.GONE
-            panelAudioToDoc.visibility = if (docToAudio) View.GONE else View.VISIBLE
+            isDocToAudioTab = docToAudio
+            isPanelCollapsed = false
+            applyPanelVisibility()
 
             tabDocToAudio.setBackgroundResource(
                 if (docToAudio) R.drawable.bg_tab_selected else R.drawable.bg_tab_unselected
@@ -316,6 +473,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         tabDocToAudio.setOnClickListener { selectTab(true) }
         tabAudioToDoc.setOnClickListener { selectTab(false) }
+        btnTogglePanel.setOnClickListener {
+            isPanelCollapsed = !isPanelCollapsed
+            applyPanelVisibility()
+        }
         selectTab(true)
     }
 
@@ -336,8 +497,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             } else {
                 resetSpeakingPosition()
                 etContent.setText(clipText)
-                etContent.setSelection(clipText.length)
-                setStatus("已粘贴 ${clipText.length} 字")
+                etContent.setSelection(0)
+                setStatus("已粘贴 ${clipText.length} 字，点击任意文字即可从此播放")
             }
         }
 
@@ -355,7 +516,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 tts?.setSpeechRate(speechRate)
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                if (isSpeaking) {
+                    startSpeaking(getCurrentTtsOffset(etContent.text.length))
+                }
+            }
         })
 
         seekPitch.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -365,7 +530,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 tts?.setPitch(speechPitch)
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                if (isSpeaking) {
+                    startSpeaking(getCurrentTtsOffset(etContent.text.length))
+                }
+            }
+        })
+
+        seekEmotionIntensity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                emotionIntensity = progress / 100f
+                tvEmotionIntensity.text = "情感 ${progress}%"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                if (isSpeaking) {
+                    startSpeaking(getCurrentTtsOffset(etContent.text.length))
+                }
+            }
         })
 
         btnSpeak.setOnClickListener {
@@ -390,11 +572,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 toast("请先输入或导入要转成音频的文字")
                 return@setOnClickListener
             }
-            if (isSpeaking) {
-                pauseSpeaking()
-            }
-            val fileName = "${buildBaseFileName()}.wav"
+            if (isSpeaking) pauseSpeaking()
+            val fileName = "${buildBaseFileName()}_${selectedSampleRate}Hz.wav"
             createWavLauncher.launch(fileName)
+        }
+
+        btnExportM4a.setOnClickListener {
+            if (!ttsReady) {
+                toast("语音引擎正在初始化或系统未安装离线语音包")
+                return@setOnClickListener
+            }
+            if (etContent.text.toString().trim().isEmpty()) {
+                toast("请先输入或导入要转成音频的文字")
+                return@setOnClickListener
+            }
+            if (isSpeaking) pauseSpeaking()
+            val fileName = "${buildBaseFileName()}_${selectedSampleRate}Hz_${selectedBitrateKbps}kbps.m4a"
+            createM4aLauncher.launch(fileName)
         }
     }
 
@@ -535,12 +729,175 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    // ==================== Tap-Anywhere-to-Play & Rectangular Fast-Scroll ====================
+
+    private fun computeEditorMaxScroll(): Int {
+        val layout = etContent.layout ?: return 0
+        val contentHeight = layout.height + etContent.totalPaddingTop + etContent.totalPaddingBottom
+        return (contentHeight - etContent.height).coerceAtLeast(0)
+    }
+
+    private fun updateFastScrollThumbFromScroll(scrollY: Int) {
+        val maxScroll = computeEditorMaxScroll()
+        if (maxScroll <= 0) {
+            fastScrollTrack.visibility = View.GONE
+            return
+        }
+        val trackHeight = fastScrollTrack.height
+        val thumbHeight = fastScrollThumb.height
+        if (trackHeight <= thumbHeight) return
+        val ratio = (scrollY.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
+        fastScrollThumb.translationY = ratio * (trackHeight - thumbHeight)
+    }
+
+    private fun showFastScrollTemporarily() {
+        if (computeEditorMaxScroll() <= 0) return
+        mainHandler.removeCallbacks(hideFastScrollRunnable)
+        fastScrollTrack.animate().cancel()
+        fastScrollTrack.alpha = 1f
+        fastScrollTrack.visibility = View.VISIBLE
+        if (!isDraggingFastScroll) {
+            mainHandler.postDelayed(hideFastScrollRunnable, 2600)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupTapToPlayAndFastScroll() {
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var downTime = 0L
+        var moved = false
+
+        // 1. Tap anywhere inside TXT to play from that exact character position
+        etContent.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    downTime = SystemClock.elapsedRealtime()
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
+                        moved = true
+                        showFastScrollTemporarily()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    val duration = SystemClock.elapsedRealtime() - downTime
+                    val fullText = etContent.text.toString()
+                    if (!moved && duration < 420L && fullText.trim().isNotEmpty() && !etContent.hasSelection()) {
+                        val rawOffset = try {
+                            etContent.getOffsetForPosition(event.x, event.y)
+                        } catch (_: Exception) {
+                            etContent.selectionStart
+                        }
+                        val tappedOffset = rawOffset.coerceIn(0, (fullText.length - 1).coerceAtLeast(0))
+                        ttsSourceTextHash = fullText.hashCode()
+                        ttsCharOffset = tappedOffset
+
+                        if (isDocToAudioTab && (cbTapToPlay.isChecked || isSpeaking)) {
+                            etContent.post {
+                                etContent.setSelection(tappedOffset)
+                                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                                imm.hideSoftInputFromWindow(etContent.windowToken, 0)
+                                startSpeaking(tappedOffset)
+                            }
+                        } else {
+                            ttsPaused = tappedOffset > 0
+                            updateSpeakButton()
+                            val pct = ((tappedOffset * 100f) / fullText.length.coerceAtLeast(1)).toInt()
+                            setStatus("已定位至第 $tappedOffset/${fullText.length} 字（$pct%），点击朗读可从此开始")
+                        }
+                    }
+                }
+            }
+            false
+        }
+
+        // 2. Show rectangular fast-scroll thumb when scrolling down/up
+        etContent.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            if (scrollY != oldScrollY && !isDraggingFastScroll) {
+                showFastScrollTemporarily()
+                fastScrollTrack.post { updateFastScrollThumbFromScroll(scrollY) }
+            }
+        }
+
+        // 3. Drag or tap the rectangular fast-scroll track to jump smoothly to any position
+        fastScrollTrack.setOnTouchListener { _, event ->
+            val maxScroll = computeEditorMaxScroll()
+            if (maxScroll <= 0) return@setOnTouchListener false
+
+            val trackHeight = fastScrollTrack.height.coerceAtLeast(1)
+            val thumbHeight = fastScrollThumb.height.coerceAtLeast(1)
+            val usableRange = (trackHeight - thumbHeight).coerceAtLeast(1)
+
+            fun applyTouchY(touchY: Float): Pair<Int, Int> {
+                val clampedThumbY = (touchY - thumbHeight / 2f).coerceIn(0f, usableRange.toFloat())
+                val ratio = (clampedThumbY / usableRange.toFloat()).coerceIn(0f, 1f)
+                fastScrollThumb.translationY = clampedThumbY
+                tvFastScrollBubble.translationY = clampedThumbY
+
+                val targetScrollY = (ratio * maxScroll).toInt()
+                etContent.scrollTo(0, targetScrollY)
+
+                val layout = etContent.layout
+                val fullLen = etContent.text.length
+                val charOffset = if (layout != null && fullLen > 0) {
+                    val line = layout.getLineForVertical(targetScrollY.coerceAtLeast(0))
+                    layout.getLineStart(line).coerceIn(0, (fullLen - 1).coerceAtLeast(0))
+                } else {
+                    0
+                }
+                val pct = (ratio * 100f).toInt().coerceIn(0, 100)
+                tvFastScrollBubble.text = "$pct% · 第 $charOffset 字"
+                return Pair(pct, charOffset)
+            }
+
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    isDraggingFastScroll = true
+                    mainHandler.removeCallbacks(hideFastScrollRunnable)
+                    fastScrollTrack.animate().cancel()
+                    fastScrollTrack.alpha = 1f
+                    fastScrollTrack.visibility = View.VISIBLE
+                    tvFastScrollBubble.visibility = View.VISIBLE
+                    applyTouchY(event.y)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    applyTouchY(event.y)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val (pct, charOffset) = applyTouchY(event.y)
+                    isDraggingFastScroll = false
+                    tvFastScrollBubble.visibility = View.GONE
+                    mainHandler.postDelayed(hideFastScrollRunnable, 2600)
+                    if (etContent.text.isNotEmpty()) {
+                        etContent.setSelection(charOffset)
+                        ttsSourceTextHash = etContent.text.toString().hashCode()
+                        ttsCharOffset = charOffset
+                        if (!isSpeaking) {
+                            ttsPaused = charOffset > 0
+                            updateSpeakButton()
+                        }
+                        setStatus("已滑至 $pct%（第 $charOffset 字），点击正文任意位置即可播放")
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
     // ==================== TTS ====================
 
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             ttsReady = false
-            setStatus("系统 TTS 语音引擎不可用，请在手机设置中检查文字转语音引擎")
+            setStatus("系统 TTS 语音引擎不可用，请在手机设置中检查离线文字转语音引擎")
             return
         }
 
@@ -549,42 +906,80 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         engine.setSpeechRate(speechRate)
         engine.setPitch(speechPitch)
 
-        val candidates = listOf(
-            "小露-超品质（温柔女声）" to Locale.SIMPLIFIED_CHINESE,
-            "小露-高品质（温柔女声）" to Locale.SIMPLIFIED_CHINESE,
-            "中文（普通话）" to Locale.SIMPLIFIED_CHINESE,
-            "中文（繁体）" to Locale.TRADITIONAL_CHINESE,
-            "English (US)" to Locale.US,
-            "English (UK)" to Locale.UK,
-            "日本語" to Locale.JAPANESE,
-            "系统默认" to Locale.getDefault()
+        // Populate Offline Engine Selector (only once or refresh safely)
+        engineChoices = VoiceProfileManager.discoverEngineChoices(engine)
+        suppressEngineSelect = true
+        val engineAdapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            engineChoices.map { it.first }
         )
-        voiceChoices.clear()
-        for (item in candidates) {
-            val avail = engine.isLanguageAvailable(item.second)
-            if (avail >= TextToSpeech.LANG_AVAILABLE || item.first == "系统默认") {
-                voiceChoices.add(item)
+        engineAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerEngine.adapter = engineAdapter
+        val curEngineIdx = engineChoices.indexOfFirst { it.second == selectedEnginePackage }.coerceAtLeast(0)
+        spinnerEngine.setSelection(curEngineIdx)
+        spinnerEngine.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (suppressEngineSelect) {
+                    suppressEngineSelect = false
+                    return
+                }
+                val chosenPkg = engineChoices[pos].second
+                if (chosenPkg != selectedEnginePackage) {
+                    if (isSpeaking) pauseSpeaking()
+                    setStatus("正在切换本地离线引擎：${engineChoices[pos].first}…")
+                    initTtsEngine(chosenPkg)
+                }
             }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        if (voiceChoices.isEmpty()) {
-            voiceChoices.add("系统默认" to Locale.getDefault())
-        }
+        suppressEngineSelect = false
 
-        val labels = voiceChoices.map { it.first }
+        // Populate Voice Presets (Curated + Local Offline Voices)
+        voicePresets = VoiceProfileManager.buildFullPresetList(engine)
+        val labels = voicePresets.map { it.displayName }
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerVoice.adapter = adapter
         spinnerVoice.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                selectedLocale = voiceChoices[pos].second
-                tts?.language = selectedLocale
+                selectedPreset = voicePresets[pos]
+                selectedLocale = selectedPreset.locale
+                applyPresetToEngine(engine, selectedPreset)
+                if (isSpeaking) {
+                    startSpeaking(getCurrentTtsOffset(etContent.text.length))
+                }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
-        selectedLocale = voiceChoices.first().second
-        engine.language = selectedLocale
-        setStatus("就绪 · 已连接本地 TTS 引擎 (${voiceChoices.first().first})")
+        selectedPreset = voicePresets.first()
+        selectedLocale = selectedPreset.locale
+        applyPresetToEngine(engine, selectedPreset)
+
+        val localCount = VoiceProfileManager.getOfflineVoices(engine).size
+        val engineLabel = engineChoices.getOrNull(curEngineIdx)?.first ?: "系统默认引擎"
+        setStatus("就绪 · $engineLabel（检测到 $localCount 个离线音色）· 点击正文即可播放")
+    }
+
+    private fun applyPresetToEngine(engine: TextToSpeech, preset: VoicePreset) {
+        val resolved = VoiceProfileManager.resolveParamsForSegment(
+            tts = engine,
+            preset = preset,
+            emotion = selectedEmotion,
+            emotionIntensity = emotionIntensity,
+            userRate = speechRate,
+            userPitch = speechPitch,
+            segmentText = ""
+        )
+        engine.language = resolved.locale
+        if (resolved.voice != null) {
+            try {
+                engine.voice = resolved.voice
+            } catch (_: Exception) {}
+        }
+        engine.setSpeechRate(resolved.rate)
+        engine.setPitch(resolved.pitch)
     }
 
     private data class IndexedSpeakChunk(
@@ -607,6 +1002,38 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 cursor++
             }
             if (cursor >= len) break
+
+            // For multi-role dialogue mode, keep quoted dialogue segments cleanly separated
+            if (selectedPreset.isMultiRole) {
+                val chStart = fullText[cursor]
+                if (chStart == '“' || chStart == '「' || chStart == '"') {
+                    val closeChar = when (chStart) {
+                        '“' -> '”'
+                        '「' -> '」'
+                        else -> '"'
+                    }
+                    val closeIdx = fullText.indexOf(closeChar, cursor + 1)
+                    if (closeIdx in (cursor + 1) until minOf(len, cursor + 180)) {
+                        val endPos = closeIdx + 1
+                        chunks.add(IndexedSpeakChunk(cursor, endPos, fullText.substring(cursor, endPos)))
+                        cursor = endPos
+                        continue
+                    }
+                } else {
+                    val nextQuote = listOf(
+                        fullText.indexOf('“', cursor + 1),
+                        fullText.indexOf('「', cursor + 1)
+                    ).filter { it in (cursor + 1) until minOf(len, cursor + maxChunkLen) }.minOrNull()
+                    if (nextQuote != null) {
+                        val slice = fullText.substring(cursor, nextQuote)
+                        if (slice.trim().isNotEmpty()) {
+                            chunks.add(IndexedSpeakChunk(cursor, nextQuote, slice))
+                        }
+                        cursor = nextQuote
+                        continue
+                    }
+                }
+            }
 
             val hardEnd = minOf(cursor + maxChunkLen, len)
             var splitEnd = hardEnd
@@ -653,7 +1080,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (fullLen <= 0) return 0
         if (!isSpeaking) return ttsCharOffset.coerceIn(0, fullLen)
         if (ttsRangeStartReceived) return ttsCharOffset.coerceIn(0, fullLen)
-        val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - ttsActiveChunkStartTimeMs)
+        val elapsedSec = ((SystemClock.elapsedRealtime() - ttsActiveChunkStartTimeMs)
             .coerceAtLeast(0L)) / 1000f
         val estInChunk = (elapsedSec * getEffectiveCharsPerSec()).toInt()
             .coerceIn(0, ttsActiveChunkLength)
@@ -689,99 +1116,116 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         ttsCharOffset = chunks.first().startOffset
         val mySession = ++ttsSessionId
-
-        engine.language = selectedLocale
-        engine.setSpeechRate(speechRate)
-        engine.setPitch(speechPitch)
         engine.stop()
 
-        val lastIndex = chunks.size - 1
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                if (mySession != ttsSessionId) return
-                val idx = utteranceId?.substringAfterLast('_')?.toIntOrNull() ?: return
-                val chunk = chunks.getOrNull(idx) ?: return
-                ttsActiveChunkStartOffset = chunk.startOffset
-                ttsActiveChunkLength = chunk.text.length
-                ttsActiveChunkStartTimeMs = android.os.SystemClock.elapsedRealtime()
-                ttsRangeStartReceived = false
-                ttsCharOffset = chunk.startOffset
+        fun speakChunkAt(idx: Int) {
+            if (mySession != ttsSessionId) return
+            val chunk = chunks.getOrNull(idx)
+            if (chunk == null) {
                 runOnUiThread {
                     if (mySession != ttsSessionId) return@runOnUiThread
-                    val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
-                        .toInt().coerceIn(0, 100)
-                    setStatus("正在朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字）…")
+                    isSpeaking = false
+                    ttsPaused = false
+                    ttsCharOffset = 0
+                    updateSpeakButton()
+                    setStatus("朗读完成")
                 }
+                return
             }
 
-            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                if (mySession != ttsSessionId) return
-                val idx = utteranceId?.substringAfterLast('_')?.toIntOrNull() ?: return
-                val chunk = chunks.getOrNull(idx) ?: return
-                ttsRangeStartReceived = true
-                ttsCharOffset = (chunk.startOffset + start).coerceIn(0, fullText.length)
+            val prevText = if (idx > 0) chunks[idx - 1].text else {
+                fullText.substring((chunk.startOffset - 40).coerceAtLeast(0), chunk.startOffset)
             }
+            val resolved = VoiceProfileManager.resolveParamsForSegment(
+                tts = engine,
+                preset = selectedPreset,
+                emotion = selectedEmotion,
+                emotionIntensity = emotionIntensity,
+                userRate = speechRate,
+                userPitch = speechPitch,
+                segmentText = chunk.text,
+                previousContext = prevText
+            )
 
-            override fun onDone(utteranceId: String?) {
-                if (mySession != ttsSessionId) return
-                val idx = utteranceId?.substringAfterLast('_')?.toIntOrNull() ?: return
-                val chunk = chunks.getOrNull(idx) ?: return
+            engine.language = resolved.locale
+            if (resolved.voice != null) {
+                try {
+                    engine.voice = resolved.voice
+                } catch (_: Exception) {}
+            }
+            engine.setSpeechRate(resolved.rate)
+            engine.setPitch(resolved.pitch)
 
-                val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - ttsActiveChunkStartTimeMs)
-                    .coerceAtLeast(300L)) / 1000f
-                val spokenChars = chunk.text.trim().length
-                if (spokenChars >= 12 && elapsedSec >= 0.8f) {
-                    val observedBase = (spokenChars / elapsedSec) / speechRate.coerceAtLeast(0.5f)
-                    if (observedBase in 2.0f..10.0f) {
-                        ttsBaseCharsPerSec = ttsBaseCharsPerSec * 0.6f + observedBase * 0.4f
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    if (mySession != ttsSessionId) return
+                    ttsActiveChunkStartOffset = chunk.startOffset
+                    ttsActiveChunkLength = chunk.text.length
+                    ttsActiveChunkStartTimeMs = SystemClock.elapsedRealtime()
+                    ttsRangeStartReceived = false
+                    ttsCharOffset = chunk.startOffset
+                    runOnUiThread {
+                        if (mySession != ttsSessionId) return@runOnUiThread
+                        val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
+                            .toInt().coerceIn(0, 100)
+                        val roleTag = if (selectedPreset.isMultiRole) " · ${resolved.roleLabel}" else ""
+                        setStatus("正在朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字$roleTag）…")
                     }
                 }
 
-                ttsCharOffset = chunk.endOffset
-                if (idx == lastIndex) {
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    if (mySession != ttsSessionId) return
+                    ttsRangeStartReceived = true
+                    ttsCharOffset = (chunk.startOffset + start).coerceIn(0, fullText.length)
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    if (mySession != ttsSessionId) return
+                    val elapsedSec = ((SystemClock.elapsedRealtime() - ttsActiveChunkStartTimeMs)
+                        .coerceAtLeast(300L)) / 1000f
+                    val spokenChars = chunk.text.trim().length
+                    if (spokenChars >= 12 && elapsedSec >= 0.8f) {
+                        val observedBase = (spokenChars / elapsedSec) / resolved.rate.coerceAtLeast(0.5f)
+                        if (observedBase in 2.0f..10.0f) {
+                            ttsBaseCharsPerSec = ttsBaseCharsPerSec * 0.6f + observedBase * 0.4f
+                        }
+                    }
+
+                    ttsCharOffset = chunk.endOffset
+                    mainHandler.post { speakChunkAt(idx + 1) }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (mySession != ttsSessionId) return
                     runOnUiThread {
                         if (mySession != ttsSessionId) return@runOnUiThread
                         isSpeaking = false
-                        ttsPaused = false
-                        ttsCharOffset = 0
+                        ttsPaused = ttsCharOffset in 1 until fullText.length
                         updateSpeakButton()
-                        setStatus("朗读完成")
+                        setStatus("朗读中断，请检查系统语音引擎")
                     }
                 }
-            }
 
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                if (mySession != ttsSessionId) return
-                runOnUiThread {
-                    if (mySession != ttsSessionId) return@runOnUiThread
-                    isSpeaking = false
-                    ttsPaused = ttsCharOffset in 1 until fullText.length
-                    updateSpeakButton()
-                    setStatus("朗读中断，请检查系统语音引擎")
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    if (mySession != ttsSessionId) return
+                    runOnUiThread {
+                        if (mySession != ttsSessionId) return@runOnUiThread
+                        isSpeaking = false
+                        ttsPaused = ttsCharOffset in 1 until fullText.length
+                        updateSpeakButton()
+                        setStatus("朗读中断 (code=$errorCode)，请检查系统语音引擎")
+                    }
                 }
-            }
+            })
 
-            override fun onError(utteranceId: String?, errorCode: Int) {
-                if (mySession != ttsSessionId) return
-                runOnUiThread {
-                    if (mySession != ttsSessionId) return@runOnUiThread
-                    isSpeaking = false
-                    ttsPaused = ttsCharOffset in 1 until fullText.length
-                    updateSpeakButton()
-                    setStatus("朗读中断 (code=$errorCode)，请检查系统语音引擎")
-                }
-            }
-        })
-
-        chunks.forEachIndexed { idx, chunk ->
-            val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            engine.speak(chunk.text, mode, null, "s_${mySession}_$idx")
+            engine.speak(chunk.text, TextToSpeech.QUEUE_FLUSH, null, "s_${mySession}_$idx")
         }
 
         isSpeaking = true
         ttsPaused = false
         updateSpeakButton()
+        speakChunkAt(0)
     }
 
     private fun pauseSpeaking() {
@@ -873,7 +1317,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 resetSpeakingPosition()
                 etTitle.setText(name)
                 etContent.setText(text)
-                setBusy(false, "已导入 TXT：$name（${text.length} 字）")
+                etContent.setSelection(0)
+                setBusy(false, "已导入 TXT：$name（${text.length} 字），点击任意位置可播放")
             } catch (e: Exception) {
                 setBusy(false, "导入 TXT 失败：${e.message}")
                 toast("导入 TXT 失败")
@@ -892,6 +1337,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 resetSpeakingPosition()
                 etTitle.setText(fileName)
                 etContent.setText(text)
+                etContent.setSelection(0)
                 if (text.isEmpty()) {
                     setBusy(false, "PDF 共 $pages 页，未提取到可选中文字（可能是纯图片扫描件）")
                     toast("未提取到文字，可能是纯图片扫描版 PDF")
@@ -943,21 +1389,49 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun buildChunkConfigurator(): (TextToSpeech, String, String) -> Unit {
+        val presetSnap = selectedPreset
+        val emotionSnap = selectedEmotion
+        val intensitySnap = emotionIntensity
+        val rateSnap = speechRate
+        val pitchSnap = speechPitch
+        return { engine, chunk, prevChunk ->
+            val resolved = VoiceProfileManager.resolveParamsForSegment(
+                tts = engine,
+                preset = presetSnap,
+                emotion = emotionSnap,
+                emotionIntensity = intensitySnap,
+                userRate = rateSnap,
+                userPitch = pitchSnap,
+                segmentText = chunk,
+                previousContext = prevChunk
+            )
+            engine.language = resolved.locale
+            if (resolved.voice != null) {
+                try {
+                    engine.voice = resolved.voice
+                } catch (_: Exception) {}
+            }
+            engine.setSpeechRate(resolved.rate)
+            engine.setPitch(resolved.pitch)
+        }
+    }
+
     private fun saveWavFile(uri: Uri) {
         val engine = tts ?: return
         val text = etContent.text.toString().trim()
-        engine.language = selectedLocale
-        engine.setSpeechRate(speechRate)
-        engine.setPitch(speechPitch)
+        val targetRate = selectedWavSampleRate
 
-        wavStartMs = android.os.SystemClock.elapsedRealtime()
+        wavStartMs = SystemClock.elapsedRealtime()
         layoutWavProgress.visibility = View.VISIBLE
         progressWavExport.progress = 0
         tvWavPercent.text = "WAV 导出 0%"
         tvWavTime.text = "00:00"
         mainHandler.removeCallbacks(wavTimerRunnable)
         mainHandler.post(wavTimerRunnable)
-        setBusy(true, "正在离线合成 WAV 音频…")
+        val rateLabel = if (targetRate != null) "${targetRate}Hz" else "原始采样率"
+        setBusy(true, "正在离线合成 WAV 音频（$rateLabel）…")
+
         uiScope.launch {
             try {
                 TtsAudioExporter.exportToWav(
@@ -965,23 +1439,73 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     tts = engine,
                     text = text,
                     outputUri = uri,
-                    targetSampleRate = selectedWavSampleRate
+                    targetSampleRate = targetRate,
+                    configureChunk = buildChunkConfigurator()
                 ) { cur, total ->
                     val pct = ((cur * 100f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
                     progressWavExport.progress = pct
                     tvWavPercent.text = "WAV 导出 $pct% ($cur/$total)"
-                    setStatus("正在合成 WAV 音频（$pct%，第 $cur / $total 段）…")
+                    setStatus("正在合成 WAV（$rateLabel · $pct%，第 $cur/$total 段）…")
                 }
                 progressWavExport.progress = 100
-                tvWavPercent.text = "WAV 导出 100%"
+                tvWavPercent.text = "WAV 导出 100% ($rateLabel)"
                 mainHandler.removeCallbacks(wavTimerRunnable)
-                setBusy(false, "WAV 音频导出完成（100%）")
+                setBusy(false, "WAV 音频导出完成（$rateLabel · 100%）")
                 toast("WAV 音频已保存")
             } catch (e: Exception) {
                 mainHandler.removeCallbacks(wavTimerRunnable)
                 layoutWavProgress.visibility = View.GONE
                 setBusy(false, "导出 WAV 失败：${e.message}")
                 toast("导出 WAV 失败：${e.message}")
+            }
+        }
+    }
+
+    private fun saveM4aFile(uri: Uri) {
+        val engine = tts ?: return
+        val text = etContent.text.toString().trim()
+        val sampleRate = selectedSampleRate
+        val bitrateKbps = selectedBitrateKbps
+
+        wavStartMs = SystemClock.elapsedRealtime()
+        layoutWavProgress.visibility = View.VISIBLE
+        progressWavExport.progress = 0
+        tvWavPercent.text = "M4A 导出 0% (${sampleRate}Hz · ${bitrateKbps}kbps)"
+        tvWavTime.text = "00:00"
+        mainHandler.removeCallbacks(wavTimerRunnable)
+        mainHandler.post(wavTimerRunnable)
+        setBusy(true, "正在离线合成 M4A（${sampleRate}Hz · ${bitrateKbps}kbps）…")
+
+        uiScope.launch {
+            try {
+                TtsAudioExporter.exportToM4a(
+                    context = this@MainActivity,
+                    tts = engine,
+                    text = text,
+                    outputUri = uri,
+                    targetSampleRate = sampleRate,
+                    bitrateKbps = bitrateKbps,
+                    configureChunk = buildChunkConfigurator()
+                ) { cur, total, phase ->
+                    val pct = if (phase.startsWith("编码")) {
+                        95
+                    } else {
+                        ((cur * 90f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 90)
+                    }
+                    progressWavExport.progress = pct
+                    tvWavPercent.text = "M4A $phase $pct% ($cur/$total)"
+                    setStatus("正在导出 M4A（${sampleRate}Hz · ${bitrateKbps}kbps · $pct%）…")
+                }
+                progressWavExport.progress = 100
+                tvWavPercent.text = "M4A 导出 100% (${sampleRate}Hz · ${bitrateKbps}kbps)"
+                mainHandler.removeCallbacks(wavTimerRunnable)
+                setBusy(false, "M4A 音频导出完成（${sampleRate}Hz · ${bitrateKbps}kbps）")
+                toast("M4A 音频已保存")
+            } catch (e: Exception) {
+                mainHandler.removeCallbacks(wavTimerRunnable)
+                layoutWavProgress.visibility = View.GONE
+                setBusy(false, "导出 M4A 失败：${e.message}")
+                toast("导出 M4A 失败：${e.message}")
             }
         }
     }
@@ -1271,6 +1795,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(wavTimerRunnable)
+        mainHandler.removeCallbacks(hideFastScrollRunnable)
         stopVoiceDictation()
         stopFileRecognition()
         speechRecognizer?.destroy()

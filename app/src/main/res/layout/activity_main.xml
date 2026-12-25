@@ -12,9 +12,9 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="16dp"
-        android:paddingTop="12dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="8dp">
+        android:paddingTop="10dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="6dp">
 
         <TextView
             android:layout_width="wrap_content"
@@ -42,7 +42,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="7dp"
             android:paddingBottom="2dp"
-            android:text="v1.0.01"
+            android:text="v1.0.04"
             android:textColor="@color/brand_dark"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -51,6 +51,20 @@
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/btnTogglePanel"
+            android:layout_width="wrap_content"
+            android:layout_height="26dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_pill_btn"
+            android:gravity="center"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="收起面板"
+            android:textColor="@color/brand_dark"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvCharCount"
@@ -67,7 +81,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="14dp"
         android:layout_marginEnd="14dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="6dp"
         android:background="@drawable/bg_card"
         android:orientation="horizontal"
         android:padding="4dp">
@@ -75,7 +89,7 @@
         <TextView
             android:id="@+id/tabDocToAudio"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_weight="1"
             android:background="@drawable/bg_tab_selected"
             android:gravity="center"
@@ -87,7 +101,7 @@
         <TextView
             android:id="@+id/tabAudioToDoc"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_weight="1"
             android:background="@drawable/bg_tab_unselected"
             android:gravity="center"
@@ -104,10 +118,10 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="14dp"
         android:layout_marginEnd="14dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="6dp"
         android:background="@drawable/bg_card"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="10dp">
 
         <!-- Import Row -->
         <LinearLayout
@@ -118,7 +132,7 @@
             <TextView
                 android:id="@+id/btnImportTxt"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="34dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill_btn"
                 android:gravity="center"
@@ -130,7 +144,7 @@
             <TextView
                 android:id="@+id/btnImportPdf"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill_btn"
@@ -143,7 +157,7 @@
             <TextView
                 android:id="@+id/btnPaste"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="0.8"
                 android:background="@drawable/bg_pill_btn"
@@ -155,7 +169,7 @@
             <TextView
                 android:id="@+id/btnClear"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="0.8"
                 android:background="@drawable/bg_pill_btn"
@@ -165,30 +179,45 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Voice Selector -->
+        <!-- Offline Engine & Emotion Style Row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="5dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="音色语言:"
+                android:text="引擎:"
                 android:textColor="@color/ink_secondary"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
 
             <Spinner
-                android:id="@+id/spinnerVoice"
+                android:id="@+id/spinnerEngine"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1.15" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
-                android:layout_weight="1" />
+                android:text="情绪:"
+                android:textColor="@color/ink_secondary"
+                android:textSize="11sp" />
+
+            <Spinner
+                android:id="@+id/spinnerEmotion"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="4dp"
+                android:layout_weight="0.95" />
         </LinearLayout>
 
-        <!-- Speed & Pitch Sliders -->
+        <!-- Voice Selector (Open-source / Multi-role / Xiaolu / Doubao / MultiTTS / Fanqie offline presets + local voices) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -197,8 +226,31 @@
             android:orientation="horizontal">
 
             <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="音色配音:"
+                android:textColor="@color/ink_secondary"
+                android:textSize="11sp" />
+
+            <Spinner
+                android:id="@+id/spinnerVoice"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+
+        <!-- Speed & Pitch Sliders -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
                 android:id="@+id/tvRate"
-                android:layout_width="70dp"
+                android:layout_width="64dp"
                 android:layout_height="wrap_content"
                 android:text="语速 1.0x"
                 android:textColor="@color/ink_secondary"
@@ -214,9 +266,9 @@
 
             <TextView
                 android:id="@+id/tvPitch"
-                android:layout_width="70dp"
+                android:layout_width="64dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="4dp"
                 android:text="音调 1.0x"
                 android:textColor="@color/ink_secondary"
                 android:textSize="11sp" />
@@ -230,18 +282,53 @@
                 android:progress="5" />
         </LinearLayout>
 
+        <!-- Emotion Intensity Slider & Tap-to-Play Toggle -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvEmotionIntensity"
+                android:layout_width="64dp"
+                android:layout_height="wrap_content"
+                android:text="情感 50%"
+                android:textColor="@color/ink_secondary"
+                android:textSize="11sp" />
+
+            <SeekBar
+                android:id="@+id/seekEmotionIntensity"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:max="100"
+                android:progress="50" />
+
+            <CheckBox
+                android:id="@+id/cbTapToPlay"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:checked="true"
+                android:text="点选即播"
+                android:textColor="@color/brand_dark"
+                android:textSize="11sp" />
+        </LinearLayout>
+
         <!-- Primary TTS Actions -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="5dp"
             android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/btnSpeak"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
+                android:layout_height="38dp"
+                android:layout_weight="1.15"
                 android:background="@drawable/bg_primary_btn"
                 android:gravity="center"
                 android:text="开始朗读"
@@ -252,14 +339,27 @@
             <TextView
                 android:id="@+id/btnExportWav"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill_btn"
                 android:gravity="center"
-                android:text="导出 WAV 音频"
+                android:text="导出 WAV"
                 android:textColor="@color/brand_dark"
-                android:textSize="13sp"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnExportM4a"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill_btn"
+                android:gravity="center"
+                android:text="导出 M4A"
+                android:textColor="@color/brand_dark"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -267,13 +367,13 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/btnTtsBack15"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="31dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill_btn"
                 android:gravity="center"
@@ -284,7 +384,7 @@
             <TextView
                 android:id="@+id/btnTtsBack5"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="31dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill_btn"
@@ -296,7 +396,7 @@
             <TextView
                 android:id="@+id/btnTtsForward5"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="31dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill_btn"
@@ -308,7 +408,7 @@
             <TextView
                 android:id="@+id/btnTtsForward15"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="31dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill_btn"
@@ -318,12 +418,12 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- WAV Export Quality & Progress (0% - 100% + Elapsed Time) -->
+        <!-- WAV Export Quality -->
         <LinearLayout
             android:id="@+id/layoutWavExport"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="5dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -332,21 +432,60 @@
                 android:layout_height="wrap_content"
                 android:text="WAV音质:"
                 android:textColor="@color/ink_secondary"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
 
             <Spinner
                 android:id="@+id/spinnerWavQuality"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginStart="6dp"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
                 android:layout_weight="1" />
         </LinearLayout>
 
+        <!-- Sample Rate (44100 / 48000 Hz) & Bitrate (128 / 192 / 256 / 320 kbps) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="采样率:"
+                android:textColor="@color/ink_secondary"
+                android:textSize="11sp" />
+
+            <Spinner
+                android:id="@+id/spinnerSampleRate"
+                android:layout_width="0dp"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="比特率:"
+                android:textColor="@color/ink_secondary"
+                android:textSize="11sp" />
+
+            <Spinner
+                android:id="@+id/spinnerBitrate"
+                android:layout_width="0dp"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+
+        <!-- Audio Export Progress (0% - 100% + Elapsed Time) -->
         <LinearLayout
             android:id="@+id/layoutWavProgress"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:orientation="vertical"
             android:visibility="gone">
 
@@ -360,7 +499,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="WAV 导出 0%"
+                    android:text="音频导出 0%"
                     android:textColor="@color/brand_dark"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -392,7 +531,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="14dp"
         android:layout_marginEnd="14dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="6dp"
         android:background="@drawable/bg_card"
         android:orientation="vertical"
         android:padding="12dp"
@@ -625,7 +764,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
-        android:layout_marginBottom="6dp"
+        android:layout_marginBottom="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -643,12 +782,12 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:singleLine="true"
-            android:text="就绪 · 纯离线运行，无联网权限"
+            android:text="就绪 · 纯离线运行，点击正文任意位置即可播放"
             android:textColor="@color/ink_secondary"
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Paper Editor Workspace -->
+    <!-- Text Editor Workspace with Fast-Scroll Rectangular Thumb -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -657,7 +796,7 @@
         android:layout_weight="1"
         android:background="@drawable/bg_editor"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="10dp">
 
         <EditText
             android:id="@+id/etTitle"
@@ -667,51 +806,97 @@
             android:hint="@string/hint_title"
             android:inputType="text"
             android:maxLines="1"
-            android:paddingBottom="6dp"
+            android:paddingBottom="5dp"
             android:textColor="@color/ink_primary"
             android:textColorHint="@color/ink_hint"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginBottom="8dp"
+            android:layout_marginBottom="6dp"
             android:background="@color/border_subtle" />
 
-        <EditText
-            android:id="@+id/etContent"
+        <FrameLayout
+            android:id="@+id/editorScrollContainer"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="@null"
-            android:gravity="top|start"
-            android:hint="@string/hint_editor"
-            android:inputType="textMultiLine|textCapSentences"
-            android:lineSpacingMultiplier="1.38"
-            android:scrollbars="vertical"
-            android:textColor="@color/ink_primary"
-            android:textColorHint="@color/ink_hint"
-            android:textSize="15sp" />
+            android:layout_weight="1">
+
+            <EditText
+                android:id="@+id/etContent"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@null"
+                android:gravity="top|start"
+                android:hint="@string/hint_editor"
+                android:inputType="textMultiLine|textCapSentences"
+                android:lineSpacingMultiplier="1.38"
+                android:paddingEnd="28dp"
+                android:scrollbars="none"
+                android:textColor="@color/ink_primary"
+                android:textColorHint="@color/ink_hint"
+                android:textSize="15sp" />
+
+            <!-- Floating indicator bubble shown while dragging the fast-scroll rectangle -->
+            <TextView
+                android:id="@+id/tvFastScrollBubble"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end|top"
+                android:layout_marginEnd="42dp"
+                android:background="@drawable/bg_fast_scroll_bubble"
+                android:paddingStart="10dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="5dp"
+                android:text="0% · 第 0 字"
+                android:textColor="@color/white"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- Right-edge fast-scroll touch track + visible rectangular thumb (appears when scrolling) -->
+            <FrameLayout
+                android:id="@+id/fastScrollTrack"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="end"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/fastScrollThumb"
+                    android:layout_width="26dp"
+                    android:layout_height="54dp"
+                    android:layout_gravity="end|top"
+                    android:background="@drawable/bg_fast_scroll_thumb"
+                    android:gravity="center"
+                    android:text="≡"
+                    android:textColor="@color/white"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- Bottom Export Bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:background="@color/surface_card"
         android:elevation="4dp"
         android:orientation="horizontal"
         android:paddingStart="14dp"
-        android:paddingTop="10dp"
+        android:paddingTop="8dp"
         android:paddingEnd="14dp"
-        android:paddingBottom="12dp">
+        android:paddingBottom="10dp">
 
         <TextView
             android:id="@+id/btnCopy"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_weight="0.9"
             android:background="@drawable/bg_pill_btn"
             android:gravity="center"
@@ -722,7 +907,7 @@
         <TextView
             android:id="@+id/btnExportTxt"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:background="@drawable/bg_pill_btn"
@@ -735,7 +920,7 @@
         <TextView
             android:id="@+id/btnExportPdf"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:background="@drawable/bg_primary_btn"

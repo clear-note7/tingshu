@@ -73,9 +73,11 @@ object TtsAudioExporter {
         text: String,
         outputUri: Uri,
         targetSampleRate: Int? = null,
+        configureChunk: ((tts: TextToSpeech, chunk: String, prevChunk: String) -> Unit)? = null,
         onProgress: (current: Int, total: Int) -> Unit
     ) {
-        val chunks = splitTextIntoChunks(text)
+        val chunkMaxLen = if (configureChunk != null) 220 else 1200
+        val chunks = splitTextIntoChunks(text, chunkMaxLen)
         if (chunks.isEmpty()) {
             throw IllegalArgumentException("没有可转换的文字内容")
         }
@@ -86,8 +88,10 @@ object TtsAudioExporter {
 
         try {
             chunks.forEachIndexed { index, chunk ->
+                val prevChunk = if (index > 0) chunks[index - 1] else ""
                 withContext(Dispatchers.Main) {
                     onProgress(index + 1, chunks.size)
+                    configureChunk?.invoke(tts, chunk, prevChunk)
                 }
                 val chunkFile = File(tempDir, "chunk_$index.wav")
                 synthesizeSingleChunk(tts, chunk, chunkFile)
@@ -103,6 +107,74 @@ object TtsAudioExporter {
                 val out = context.contentResolver.openOutputStream(outputUri)
                     ?: throw IllegalStateException("无法创建目标 WAV 文件")
                 out.use { WavMerger.mergeWavFiles(tempFiles, it) }
+            }
+        } finally {
+            tts.setOnUtteranceProgressListener(null)
+            tempDir.deleteRecursively()
+        }
+    }
+
+    suspend fun exportToM4a(
+        context: Context,
+        tts: TextToSpeech,
+        text: String,
+        outputUri: Uri,
+        targetSampleRate: Int,
+        bitrateKbps: Int,
+        configureChunk: ((tts: TextToSpeech, chunk: String, prevChunk: String) -> Unit)? = null,
+        onProgress: (current: Int, total: Int, phase: String) -> Unit
+    ) {
+        val chunkMaxLen = if (configureChunk != null) 220 else 1200
+        val chunks = splitTextIntoChunks(text, chunkMaxLen)
+        if (chunks.isEmpty()) {
+            throw IllegalArgumentException("没有可转换的文字内容")
+        }
+
+        val tempDir = File(context.cacheDir, "tts_m4a_${UUID.randomUUID()}")
+        tempDir.mkdirs()
+        val tempFiles = mutableListOf<File>()
+
+        try {
+            chunks.forEachIndexed { index, chunk ->
+                val prevChunk = if (index > 0) chunks[index - 1] else ""
+                withContext(Dispatchers.Main) {
+                    onProgress(index + 1, chunks.size, "合成中")
+                    configureChunk?.invoke(tts, chunk, prevChunk)
+                }
+                val chunkFile = File(tempDir, "chunk_$index.wav")
+                synthesizeSingleChunk(tts, chunk, chunkFile)
+                val preparedFile = resampleWavPcm16(
+                    chunkFile,
+                    File(tempDir, "chunk_rs_$index.wav"),
+                    targetSampleRate
+                )
+                tempFiles.add(preparedFile)
+            }
+
+            withContext(Dispatchers.Main) {
+                onProgress(chunks.size, chunks.size, "编码 ${bitrateKbps}kbps")
+            }
+
+            withContext(Dispatchers.IO) {
+                val mergedWav = File(tempDir, "merged.wav")
+                mergedWav.outputStream().use { WavMerger.mergeWavFiles(tempFiles, it) }
+
+                val encodedM4a = File(tempDir, "output.m4a")
+                AudioEncoder.encodeWavToM4a(
+                    wavFile = mergedWav,
+                    m4aFile = encodedM4a,
+                    sampleRate = targetSampleRate,
+                    bitrateKbps = bitrateKbps
+                )
+
+                val out = context.contentResolver.openOutputStream(outputUri)
+                    ?: throw IllegalStateException("无法创建目标 M4A 文件")
+                out.use { dst ->
+                    encodedM4a.inputStream().use { src ->
+                        src.copyTo(dst)
+                    }
+                    dst.flush()
+                }
             }
         } finally {
             tts.setOnUtteranceProgressListener(null)
