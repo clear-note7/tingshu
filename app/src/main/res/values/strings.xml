@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">声纸</string>
+    <string name="app_name">听书</string>
     <string name="app_subtitle">VoxPage</string>
-    <string name="tab_doc_to_audio">纸 → 声 (转音频)</string>
-    <string name="tab_audio_to_doc">声 → 纸 (转文字)</string>
+    <string name="tab_doc_to_audio">文字 → 音频</string>
+    <string name="tab_audio_to_doc">音频 → 文字</string>
     <string name="hint_title">文档标题（导出 PDF 时作为标题，可留空）</string>
     <string name="hint_editor">在此输入、粘贴文字，或导入 TXT / PDF / 音频进行双向转换…</string>
 </resources>

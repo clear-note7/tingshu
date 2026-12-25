@@ -4,25 +4,79 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Paper sheet -->
+
+    <!-- Book bottom cover rim (warm amber gold) -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M23,55 C34,53 45,56 54,62 C63,56 74,53 85,55 L85,78 C74,76 63,79 54,84 C45,79 34,76 23,78 Z" />
+
+    <!-- Open book left page (warm ivory) -->
     <path
         android:fillColor="#FDFBF7"
-        android:pathData="M31,24 L65,24 L77,36 L77,84 C77,86.2 75.2,88 73,88 L35,88 C32.8,88 31,86.2 31,84 Z" />
-    <!-- Folded corner -->
+        android:pathData="M26,52 C35,50 45,53 53.5,59 L53.5,80 C45,75 35,72 26,74 Z" />
+
+    <!-- Open book right page (soft cream) -->
     <path
-        android:fillColor="#D1E7E4"
-        android:pathData="M65,24 L65,36 L77,36 Z" />
-    <!-- Soundwave bars on paper -->
+        android:fillColor="#F5F0E6"
+        android:pathData="M82,52 C73,50 63,53 54.5,59 L54.5,80 C63,75 73,72 82,74 Z" />
+
+    <!-- Book center spine crease -->
     <path
-        android:fillColor="#0F766E"
-        android:pathData="M42,50 L45,50 L45,64 L42,64 Z" />
+        android:fillColor="#CBD5E1"
+        android:pathData="M53,58.5 L55,58.5 L55,80.5 L53,80.5 Z" />
+
+    <!-- Subtle page text lines (left) -->
     <path
-        android:fillColor="#0F766E"
-        android:pathData="M49,42 L52,42 L52,72 L49,72 Z" />
+        android:strokeColor="#94A3B8"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M31,59 Q40,58.5 48,62 M31,64.5 Q40,64 48,67.5 M31,70 Q39,69.5 46,72.5" />
+
+    <!-- Subtle page text lines (right) -->
     <path
-        android:fillColor="#0F766E"
-        android:pathData="M56,47 L59,47 L59,67 L56,67 Z" />
+        android:strokeColor="#94A3B8"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M77,59 Q68,58.5 60,62 M77,64.5 Q68,64 60,67.5 M77,70 Q69,69.5 62,72.5" />
+
+    <!-- Graceful soundwave arcs rising from the open book -->
     <path
-        android:fillColor="#0F766E"
-        android:pathData="M63,52 L66,52 L66,62 L63,62 Z" />
+        android:strokeColor="#CCFBF1"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M43,49 Q54,41 65,49" />
+    <path
+        android:strokeColor="#99F6E4"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M37,43 Q54,32 71,43" />
+
+    <!-- Melodic beamed eighth notes rising gracefully from center -->
+    <path
+        android:fillColor="#FDE68A"
+        android:pathData="M48,43 L48,29 L63,25 L63,39 L60.3,39 L60.3,28.8 L50.7,31.3 L50.7,43 Z" />
+    <!-- Left note head -->
+    <path
+        android:fillColor="#FDE68A"
+        android:pathData="M45.5,41 A4.2,3.1 0 1,0 50.8,44.2 A4.2,3.1 0 1,0 45.5,41 Z" />
+    <!-- Right note head -->
+    <path
+        android:fillColor="#FDE68A"
+        android:pathData="M57.8,37.2 A4.2,3.1 0 1,0 63.1,40.4 A4.2,3.1 0 1,0 57.8,37.2 Z" />
+
+    <!-- Small floating grace note (left) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.92"
+        android:pathData="M36.5,35.5 L36.5,27.5 L40.5,26.5 L40.5,28.7 L38.3,29.3 L38.3,35.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.92"
+        android:pathData="M34.2,35.5 A2.3,1.8 0 1,0 38.4,35.5 A2.3,1.8 0 1,0 34.2,35.5 Z" />
+
+    <!-- Small sparkle / harmonic wave accent (right) -->
+    <path
+        android:fillColor="#FDE68A"
+        android:fillAlpha="0.9"
+        android:pathData="M71.5,28 L72.7,30.8 L75.5,32 L72.7,33.2 L71.5,36 L70.3,33.2 L67.5,32 L70.3,30.8 Z" />
 </vector>

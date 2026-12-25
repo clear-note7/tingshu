@@ -13,8 +13,8 @@ android {
         targetSdk = 34
         // 版本升级规则：后续版本保持 applicationId 和 keystore/shengzhi-release.jks 不变，
         // 仅递增 versionCode（如 10002）与 versionName（如 "1.0.02"），即可直接覆盖安装。
-        versionCode = 10002
-        versionName = "1.0.02"
+        versionCode = 10003
+        versionName = "1.0.03"
     }
 
     signingConfigs {

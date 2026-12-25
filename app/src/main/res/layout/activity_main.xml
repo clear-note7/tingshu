@@ -97,7 +97,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Panel 1: 纸 -> 声 (TXT / PDF to Audio) -->
+    <!-- Panel 1: 文字 -> 音频 (TXT / PDF to Audio) -->
     <LinearLayout
         android:id="@+id/panelDocToAudio"
         android:layout_width="match_parent"
@@ -263,6 +263,61 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- TTS Seek Controls (-15s / -5s / +5s / +15s) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnTtsBack15"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill_btn"
+                android:gravity="center"
+                android:text="-15秒"
+                android:textColor="@color/ink_primary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnTtsBack5"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill_btn"
+                android:gravity="center"
+                android:text="-5秒"
+                android:textColor="@color/ink_primary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnTtsForward5"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill_btn"
+                android:gravity="center"
+                android:text="+5秒"
+                android:textColor="@color/ink_primary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnTtsForward15"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill_btn"
+                android:gravity="center"
+                android:text="+15秒"
+                android:textColor="@color/ink_primary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
         <!-- WAV Export Quality & Progress (0% - 100% + Elapsed Time) -->
         <LinearLayout
             android:id="@+id/layoutWavExport"
@@ -330,7 +385,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Panel 2: 声 -> 纸 (Audio / Voice to TXT / PDF) -->
+    <!-- Panel 2: 音频 -> 文字 (Audio / Voice to TXT / PDF) -->
     <LinearLayout
         android:id="@+id/panelAudioToDoc"
         android:layout_width="match_parent"
@@ -483,35 +538,65 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/btnAudioBack15"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_weight="0.85"
+                    android:background="@drawable/bg_pill_btn"
+                    android:gravity="center"
+                    android:text="-15秒"
+                    android:textColor="@color/ink_primary"
+                    android:textSize="11sp" />
+
+                <TextView
                     android:id="@+id/btnAudioBack"
                     android:layout_width="0dp"
                     android:layout_height="32dp"
-                    android:layout_marginStart="5dp"
+                    android:layout_marginStart="4dp"
                     android:layout_weight="0.8"
                     android:background="@drawable/bg_pill_btn"
                     android:gravity="center"
                     android:text="-5秒"
                     android:textColor="@color/ink_primary"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
 
                 <TextView
                     android:id="@+id/btnAudioForward"
                     android:layout_width="0dp"
                     android:layout_height="32dp"
-                    android:layout_marginStart="5dp"
+                    android:layout_marginStart="4dp"
                     android:layout_weight="0.8"
                     android:background="@drawable/bg_pill_btn"
                     android:gravity="center"
                     android:text="+5秒"
                     android:textColor="@color/ink_primary"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/btnAudioForward15"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_weight="0.85"
+                    android:background="@drawable/bg_pill_btn"
+                    android:gravity="center"
+                    android:text="+15秒"
+                    android:textColor="@color/ink_primary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:orientation="horizontal">
 
                 <TextView
                     android:id="@+id/btnAudioSpeed"
                     android:layout_width="0dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="5dp"
-                    android:layout_weight="0.8"
+                    android:layout_height="30dp"
+                    android:layout_weight="1"
                     android:background="@drawable/bg_pill_btn"
                     android:gravity="center"
                     android:text="1.0x"
@@ -521,9 +606,9 @@
                 <TextView
                     android:id="@+id/btnInsertTimestamp"
                     android:layout_width="0dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="5dp"
-                    android:layout_weight="1.1"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1.5"
                     android:background="@drawable/bg_pill_btn"
                     android:gravity="center"
                     android:text="插时间点"

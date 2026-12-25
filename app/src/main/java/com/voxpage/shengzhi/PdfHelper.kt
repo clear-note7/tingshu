@@ -86,7 +86,7 @@ object PdfHelper {
             textAlign = Paint.Align.CENTER
         }
 
-        val safeTitle = title.trim().ifEmpty { "声纸 · VoxPage 文档" }
+        val safeTitle = title.trim().ifEmpty { "听书 · VoxPage 文档" }
         val safeContent = content.ifEmpty { "（空白文档）" }
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
 
@@ -136,7 +136,7 @@ object PdfHelper {
 
                 if (idx == 0) {
                     canvas.drawText(safeTitle, marginX, marginTop + 16f, titlePaint)
-                    canvas.drawText("由 声纸 · VoxPage 导出 · $dateStr", marginX, marginTop + 34f, metaPaint)
+                    canvas.drawText("由 听书 · VoxPage 导出 · $dateStr", marginX, marginTop + 34f, metaPaint)
                     canvas.drawLine(marginX, marginTop + 42f, pageWidth - marginX, marginTop + 42f, linePaint)
                 }
 

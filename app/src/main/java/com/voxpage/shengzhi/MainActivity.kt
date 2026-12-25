@@ -71,6 +71,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var seekPitch: SeekBar
     private lateinit var btnSpeak: TextView
     private lateinit var btnExportWav: TextView
+    private lateinit var btnTtsBack15: TextView
+    private lateinit var btnTtsBack5: TextView
+    private lateinit var btnTtsForward5: TextView
+    private lateinit var btnTtsForward15: TextView
 
     // Audio -> Doc views
     private lateinit var btnDictate: TextView
@@ -83,8 +87,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvAudioTime: TextView
     private lateinit var seekAudio: SeekBar
     private lateinit var btnAudioPlay: TextView
+    private lateinit var btnAudioBack15: TextView
     private lateinit var btnAudioBack: TextView
     private lateinit var btnAudioForward: TextView
+    private lateinit var btnAudioForward15: TextView
     private lateinit var btnAudioSpeed: TextView
     private lateinit var btnInsertTimestamp: TextView
 
@@ -101,6 +107,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var isSpeaking = false
+    private var ttsPaused = false
+    private var ttsCharOffset = 0
+    private var ttsSourceTextHash = 0
+    private var ttsSessionId = 0L
+    private var ttsActiveChunkStartOffset = 0
+    private var ttsActiveChunkLength = 0
+    private var ttsActiveChunkStartTimeMs = 0L
+    private var ttsRangeStartReceived = false
+    private var ttsBaseCharsPerSec = 4.6f
     private var speechRate = 1.0f
     private var speechPitch = 1.0f
     private val voiceChoices = mutableListOf<Pair<String, Locale>>()
@@ -216,6 +231,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         seekPitch = findViewById(R.id.seekPitch)
         btnSpeak = findViewById(R.id.btnSpeak)
         btnExportWav = findViewById(R.id.btnExportWav)
+        btnTtsBack15 = findViewById(R.id.btnTtsBack15)
+        btnTtsBack5 = findViewById(R.id.btnTtsBack5)
+        btnTtsForward5 = findViewById(R.id.btnTtsForward5)
+        btnTtsForward15 = findViewById(R.id.btnTtsForward15)
 
         btnDictate = findViewById(R.id.btnDictate)
         btnImportAudio = findViewById(R.id.btnImportAudio)
@@ -227,8 +246,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvAudioTime = findViewById(R.id.tvAudioTime)
         seekAudio = findViewById(R.id.seekAudio)
         btnAudioPlay = findViewById(R.id.btnAudioPlay)
+        btnAudioBack15 = findViewById(R.id.btnAudioBack15)
         btnAudioBack = findViewById(R.id.btnAudioBack)
         btnAudioForward = findViewById(R.id.btnAudioForward)
+        btnAudioForward15 = findViewById(R.id.btnAudioForward15)
         btnAudioSpeed = findViewById(R.id.btnAudioSpeed)
         btnInsertTimestamp = findViewById(R.id.btnInsertTimestamp)
 
@@ -313,6 +334,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (clipText.isNullOrEmpty()) {
                 toast("剪贴板为空")
             } else {
+                resetSpeakingPosition()
                 etContent.setText(clipText)
                 etContent.setSelection(clipText.length)
                 setStatus("已粘贴 ${clipText.length} 字")
@@ -320,7 +342,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         btnClear.setOnClickListener {
-            stopSpeaking()
+            resetSpeakingPosition()
             etTitle.setText("")
             etContent.setText("")
             setStatus("已清空文本")
@@ -348,11 +370,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         btnSpeak.setOnClickListener {
             if (isSpeaking) {
-                stopSpeaking()
+                pauseSpeaking()
             } else {
                 startSpeaking()
             }
         }
+
+        btnTtsBack15.setOnClickListener { seekSpeakingBySeconds(-15) }
+        btnTtsBack5.setOnClickListener { seekSpeakingBySeconds(-5) }
+        btnTtsForward5.setOnClickListener { seekSpeakingBySeconds(5) }
+        btnTtsForward15.setOnClickListener { seekSpeakingBySeconds(15) }
 
         btnExportWav.setOnClickListener {
             if (!ttsReady) {
@@ -363,7 +390,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 toast("请先输入或导入要转成音频的文字")
                 return@setOnClickListener
             }
-            stopSpeaking()
+            if (isSpeaking) {
+                pauseSpeaking()
+            }
             val fileName = "${buildBaseFileName()}.wav"
             createWavLauncher.launch(fileName)
         }
@@ -397,6 +426,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         btnAudioPlay.setOnClickListener { toggleAudioPlay() }
 
+        btnAudioBack15.setOnClickListener {
+            mediaPlayer?.let { mp ->
+                val target = (mp.currentPosition - 15000).coerceAtLeast(0)
+                mp.seekTo(target)
+                updateAudioProgressUi(mp)
+            }
+        }
+
         btnAudioBack.setOnClickListener {
             mediaPlayer?.let { mp ->
                 val target = (mp.currentPosition - 5000).coerceAtLeast(0)
@@ -408,6 +445,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnAudioForward.setOnClickListener {
             mediaPlayer?.let { mp ->
                 val target = (mp.currentPosition + 5000).coerceAtMost(mp.duration)
+                mp.seekTo(target)
+                updateAudioProgressUi(mp)
+            }
+        }
+
+        btnAudioForward15.setOnClickListener {
+            mediaPlayer?.let { mp ->
+                val target = (mp.currentPosition + 15000).coerceAtMost(mp.duration)
                 mp.seekTo(target)
                 updateAudioProgressUi(mp)
             }
@@ -542,39 +587,163 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setStatus("就绪 · 已连接本地 TTS 引擎 (${voiceChoices.first().first})")
     }
 
-    private fun startSpeaking() {
+    private data class IndexedSpeakChunk(
+        val startOffset: Int,
+        val endOffset: Int,
+        val text: String
+    )
+
+    private fun buildIndexedSpeakChunks(
+        fullText: String,
+        fromOffset: Int,
+        maxChunkLen: Int = 100
+    ): List<IndexedSpeakChunk> {
+        val len = fullText.length
+        val chunks = mutableListOf<IndexedSpeakChunk>()
+        var cursor = fromOffset.coerceIn(0, len)
+
+        while (cursor < len) {
+            while (cursor < len && fullText[cursor].isWhitespace()) {
+                cursor++
+            }
+            if (cursor >= len) break
+
+            val hardEnd = minOf(cursor + maxChunkLen, len)
+            var splitEnd = hardEnd
+
+            if (hardEnd < len) {
+                var bestBreak = -1
+                for (i in hardEnd - 1 downTo cursor + 15) {
+                    val ch = fullText[i]
+                    if (ch == '。' || ch == '！' || ch == '？' || ch == '；' || ch == '\n' ||
+                        ch == '.' || ch == '!' || ch == '?' || ch == ';'
+                    ) {
+                        bestBreak = i + 1
+                        break
+                    }
+                }
+                if (bestBreak == -1) {
+                    for (i in hardEnd - 1 downTo cursor + 25) {
+                        val ch = fullText[i]
+                        if (ch == '，' || ch == ',' || ch == '、' || ch == ' ') {
+                            bestBreak = i + 1
+                            break
+                        }
+                    }
+                }
+                if (bestBreak > cursor) {
+                    splitEnd = bestBreak
+                }
+            }
+
+            val slice = fullText.substring(cursor, splitEnd)
+            if (slice.trim().isNotEmpty()) {
+                chunks.add(IndexedSpeakChunk(cursor, splitEnd, slice))
+            }
+            cursor = splitEnd
+        }
+        return chunks
+    }
+
+    private fun getEffectiveCharsPerSec(): Float {
+        return (ttsBaseCharsPerSec * speechRate).coerceIn(1.5f, 18.0f)
+    }
+
+    private fun getCurrentTtsOffset(fullLen: Int): Int {
+        if (fullLen <= 0) return 0
+        if (!isSpeaking) return ttsCharOffset.coerceIn(0, fullLen)
+        if (ttsRangeStartReceived) return ttsCharOffset.coerceIn(0, fullLen)
+        val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - ttsActiveChunkStartTimeMs)
+            .coerceAtLeast(0L)) / 1000f
+        val estInChunk = (elapsedSec * getEffectiveCharsPerSec()).toInt()
+            .coerceIn(0, ttsActiveChunkLength)
+        return (ttsActiveChunkStartOffset + estInChunk).coerceIn(0, fullLen)
+    }
+
+    private fun startSpeaking(fromOffset: Int? = null) {
         val engine = tts
         if (!ttsReady || engine == null) {
             toast("本地语音引擎尚未就绪")
             return
         }
-        val text = etContent.text.toString().trim()
-        if (text.isEmpty()) {
+        val fullText = etContent.text.toString()
+        if (fullText.trim().isEmpty()) {
             toast("请先输入或导入要朗读的文字")
             return
         }
 
-        val chunks = TtsAudioExporter.splitTextIntoChunks(text, 1200)
+        val currentHash = fullText.hashCode()
+        if (currentHash != ttsSourceTextHash) {
+            ttsSourceTextHash = currentHash
+            ttsCharOffset = 0
+            ttsPaused = false
+        }
+
+        var startPos = (fromOffset ?: ttsCharOffset).coerceIn(0, fullText.length)
+        if (startPos >= fullText.length || fullText.substring(startPos).trim().isEmpty()) {
+            startPos = 0
+        }
+
+        val chunks = buildIndexedSpeakChunks(fullText, startPos)
         if (chunks.isEmpty()) return
+
+        ttsCharOffset = chunks.first().startOffset
+        val mySession = ++ttsSessionId
 
         engine.language = selectedLocale
         engine.setSpeechRate(speechRate)
         engine.setPitch(speechPitch)
         engine.stop()
 
-        val lastId = "speak_${chunks.size - 1}"
+        val lastIndex = chunks.size - 1
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                val idx = utteranceId?.removePrefix("speak_")?.toIntOrNull() ?: 0
+                if (mySession != ttsSessionId) return
+                val idx = utteranceId?.substringAfterLast('_')?.toIntOrNull() ?: return
+                val chunk = chunks.getOrNull(idx) ?: return
+                ttsActiveChunkStartOffset = chunk.startOffset
+                ttsActiveChunkLength = chunk.text.length
+                ttsActiveChunkStartTimeMs = android.os.SystemClock.elapsedRealtime()
+                ttsRangeStartReceived = false
+                ttsCharOffset = chunk.startOffset
                 runOnUiThread {
-                    setStatus("正在朗读第 ${idx + 1}/${chunks.size} 段…")
+                    if (mySession != ttsSessionId) return@runOnUiThread
+                    val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
+                        .toInt().coerceIn(0, 100)
+                    setStatus("正在朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字）…")
                 }
             }
 
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                if (mySession != ttsSessionId) return
+                val idx = utteranceId?.substringAfterLast('_')?.toIntOrNull() ?: return
+                val chunk = chunks.getOrNull(idx) ?: return
+                ttsRangeStartReceived = true
+                ttsCharOffset = (chunk.startOffset + start).coerceIn(0, fullText.length)
+            }
+
             override fun onDone(utteranceId: String?) {
-                if (utteranceId == lastId) {
+                if (mySession != ttsSessionId) return
+                val idx = utteranceId?.substringAfterLast('_')?.toIntOrNull() ?: return
+                val chunk = chunks.getOrNull(idx) ?: return
+
+                val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - ttsActiveChunkStartTimeMs)
+                    .coerceAtLeast(300L)) / 1000f
+                val spokenChars = chunk.text.trim().length
+                if (spokenChars >= 12 && elapsedSec >= 0.8f) {
+                    val observedBase = (spokenChars / elapsedSec) / speechRate.coerceAtLeast(0.5f)
+                    if (observedBase in 2.0f..10.0f) {
+                        ttsBaseCharsPerSec = ttsBaseCharsPerSec * 0.6f + observedBase * 0.4f
+                    }
+                }
+
+                ttsCharOffset = chunk.endOffset
+                if (idx == lastIndex) {
                     runOnUiThread {
+                        if (mySession != ttsSessionId) return@runOnUiThread
                         isSpeaking = false
+                        ttsPaused = false
+                        ttsCharOffset = 0
                         updateSpeakButton()
                         setStatus("朗读完成")
                     }
@@ -583,33 +752,105 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
+                if (mySession != ttsSessionId) return
                 runOnUiThread {
+                    if (mySession != ttsSessionId) return@runOnUiThread
                     isSpeaking = false
+                    ttsPaused = ttsCharOffset in 1 until fullText.length
                     updateSpeakButton()
                     setStatus("朗读中断，请检查系统语音引擎")
+                }
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                if (mySession != ttsSessionId) return
+                runOnUiThread {
+                    if (mySession != ttsSessionId) return@runOnUiThread
+                    isSpeaking = false
+                    ttsPaused = ttsCharOffset in 1 until fullText.length
+                    updateSpeakButton()
+                    setStatus("朗读中断 (code=$errorCode)，请检查系统语音引擎")
                 }
             }
         })
 
         chunks.forEachIndexed { idx, chunk ->
             val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            engine.speak(chunk, mode, null, "speak_$idx")
+            engine.speak(chunk.text, mode, null, "s_${mySession}_$idx")
         }
 
         isSpeaking = true
+        ttsPaused = false
         updateSpeakButton()
     }
 
-    private fun stopSpeaking() {
+    private fun pauseSpeaking() {
+        val fullLen = etContent.text.length
+        ttsCharOffset = getCurrentTtsOffset(fullLen)
+        ttsSessionId++
         tts?.stop()
         isSpeaking = false
+        ttsPaused = ttsCharOffset in 1 until fullLen
         updateSpeakButton()
+        if (fullLen > 0) {
+            etContent.setSelection(ttsCharOffset.coerceIn(0, fullLen))
+        }
+        val pct = if (fullLen > 0) ((ttsCharOffset * 100f) / fullLen).toInt().coerceIn(0, 100) else 0
+        setStatus("已暂停（$pct%，第 $ttsCharOffset/$fullLen 字），下次将从此处继续")
+    }
+
+    private fun resetSpeakingPosition() {
+        ttsSessionId++
+        tts?.stop()
+        isSpeaking = false
+        ttsPaused = false
+        ttsCharOffset = 0
+        ttsSourceTextHash = 0
+        updateSpeakButton()
+    }
+
+    private fun seekSpeakingBySeconds(deltaSeconds: Int) {
+        val fullText = etContent.text.toString()
+        if (fullText.trim().isEmpty()) {
+            toast("请先输入或导入要朗读的文字")
+            return
+        }
+
+        val currentHash = fullText.hashCode()
+        if (currentHash != ttsSourceTextHash) {
+            ttsSourceTextHash = currentHash
+            ttsCharOffset = 0
+            ttsPaused = false
+        }
+
+        val fullLen = fullText.length
+        val currentPos = getCurrentTtsOffset(fullLen)
+        val deltaChars = (deltaSeconds * getEffectiveCharsPerSec()).toInt()
+        val maxPos = (fullLen - 1).coerceAtLeast(0)
+        val targetPos = (currentPos + deltaChars).coerceIn(0, maxPos)
+        ttsCharOffset = targetPos
+        etContent.setSelection(targetPos)
+
+        val actionLabel = if (deltaSeconds > 0) "快进 ${deltaSeconds}秒" else "后退 ${-deltaSeconds}秒"
+        val pct = ((targetPos * 100f) / fullLen.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+
+        if (isSpeaking) {
+            startSpeaking(targetPos)
+            setStatus("已$actionLabel（$pct%，第 $targetPos/$fullLen 字）")
+        } else {
+            ttsPaused = targetPos > 0
+            updateSpeakButton()
+            setStatus("已$actionLabel，定位至第 $targetPos/$fullLen 字（$pct%）")
+        }
     }
 
     private fun updateSpeakButton() {
         if (isSpeaking) {
-            btnSpeak.text = "停止朗读"
+            btnSpeak.text = "暂停朗读"
             btnSpeak.setBackgroundResource(R.drawable.bg_danger_btn)
+        } else if (ttsPaused) {
+            btnSpeak.text = "继续朗读"
+            btnSpeak.setBackgroundResource(R.drawable.bg_primary_btn)
         } else {
             btnSpeak.text = "开始朗读"
             btnSpeak.setBackgroundResource(R.drawable.bg_primary_btn)
@@ -629,6 +870,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     } ?: ""
                     Pair(fileName, content)
                 }
+                resetSpeakingPosition()
                 etTitle.setText(name)
                 etContent.setText(text)
                 setBusy(false, "已导入 TXT：$name（${text.length} 字）")
@@ -647,6 +889,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val (text, pages) = withContext(Dispatchers.IO) {
                     PdfHelper.extractTextFromPdf(this@MainActivity, uri)
                 }
+                resetSpeakingPosition()
                 etTitle.setText(fileName)
                 etContent.setText(text)
                 if (text.isEmpty()) {
@@ -1003,7 +1246,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
         if (raw.isNotEmpty()) return raw
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        return "声纸_$ts"
+        return "听书_$ts"
     }
 
     private fun formatMs(ms: Int): String {
