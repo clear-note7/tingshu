@@ -235,7 +235,7 @@ class SherpaTtsEngine(private val context: Context) {
             setProp(modelCfg, "vits", vitsCfg)
         }
 
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
         setProp(modelCfg, "numThreads", threads)
         setProp(modelCfg, "debug", false)
         setProp(modelCfg, "provider", "cpu")
@@ -429,12 +429,14 @@ class SherpaTtsEngine(private val context: Context) {
             return result
         }
 
-        // Generic multi-speaker VITS model
+        // Generic / AISHELL-3 multi-speaker VITS model (fast offline multi-speaker)
         if (count > 1) {
-            result.add(SherpaSpeakerOption("多角色智能配音（自动切换音色）", 0, false, false, true))
+            result.add(SherpaSpeakerOption("多角色智能配音（极速旁白+男女对话）", 0, false, false, true))
         }
-        for (sid in 0 until minOf(count, 60)) {
-            result.add(SherpaSpeakerOption("内置真人音色 #${sid + 1} (ID $sid)", sid, sid % 2 == 0, sid % 2 == 1))
+        val showCount = minOf(count, 40)
+        for (sid in 0 until showCount) {
+            val tag = if (sid % 2 == 0) "女声" else "男声"
+            result.add(SherpaSpeakerOption("VITS $tag #${sid + 1} (ID $sid)", sid, sid % 2 == 0, sid % 2 == 1))
         }
         return result
     }

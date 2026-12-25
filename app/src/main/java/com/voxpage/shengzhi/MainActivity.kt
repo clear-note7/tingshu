@@ -482,9 +482,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.05"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.06"
         } catch (_: Exception) {
-            "1.0.05"
+            "1.0.06"
         }
         tvVersion.text = "v$ver"
     }
@@ -1092,7 +1092,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun buildIndexedSpeakChunks(
         fullText: String,
         fromOffset: Int,
-        maxChunkLen: Int = 90
+        maxChunkLen: Int = 65,
+        firstChunkMaxLen: Int = 22
     ): List<IndexedSpeakChunk> {
         val len = fullText.length
         val chunks = mutableListOf<IndexedSpeakChunk>()
@@ -1136,7 +1137,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            val hardEnd = minOf(cursor + maxChunkLen, len)
+            val capLen = if (chunks.isEmpty()) firstChunkMaxLen else maxChunkLen
+            val hardEnd = minOf(cursor + capLen, len)
             var splitEnd = hardEnd
 
             if (hardEnd < len) {

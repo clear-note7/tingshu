@@ -78,7 +78,7 @@ object TtsAudioExporter {
         resolveChunk: (chunk: String, prevChunk: String) -> Pair<Int, Float>,
         onProgress: (current: Int, total: Int) -> Unit
     ) {
-        val chunks = splitTextIntoChunks(text, 100)
+        val chunks = splitTextIntoChunks(text, 240)
         if (chunks.isEmpty()) throw IllegalArgumentException("没有可转换的文字内容")
 
         val tempDir = File(context.cacheDir, "sherpa_wav_${UUID.randomUUID()}")
@@ -123,7 +123,7 @@ object TtsAudioExporter {
         resolveChunk: (chunk: String, prevChunk: String) -> Pair<Int, Float>,
         onProgress: (current: Int, total: Int, phase: String) -> Unit
     ) {
-        val chunks = splitTextIntoChunks(text, 100)
+        val chunks = splitTextIntoChunks(text, 240)
         if (chunks.isEmpty()) throw IllegalArgumentException("没有可转换的文字内容")
 
         val tempDir = File(context.cacheDir, "sherpa_m4a_${UUID.randomUUID()}")

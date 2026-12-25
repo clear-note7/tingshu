@@ -76,7 +76,7 @@ jobs:
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
           听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 内置 Sherpa-ONNX 开源神经网络真人离线语音引擎（随 APK 打包，装好即用，无联网权限）
+          - 切换轻量高速 VITS 中文多音色模型 + 首句 15~25 字秒开流式播放，导出 WAV/M4A 提速数倍（纯离线，无联网权限）
           - 支持真实男女多音色、多角色智能对话切换，并保留 MultiTTS / 系统本地引擎无篡改直通
           - 支持点击 TXT 任意位置播放、下滑长方形快滑条、暂停原位置续播、±5秒/±15秒跳转
           - 支持 44100/48000 Hz 采样率、128/192/256/320 kbps 比特率离线导出 WAV / M4A 及进度条百分比耗时

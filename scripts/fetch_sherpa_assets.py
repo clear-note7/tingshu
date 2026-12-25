@@ -146,13 +146,13 @@ def fetch_neural_model(assets_model_dir: Path):
     rel = http_get_json("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/tts-models")
     assets_by_name = {a["name"]: a for a in rel.get("assets", [])}
 
-    # Priority order: Kokoro v1.1-zh int8 (~120MB, 103 natural Chinese+English speakers) first!
+    # Priority order: Fast lightweight VITS Chinese multi-speaker models first (5-8x faster on mobile CPU)
     preferred = [
+        ("vits-icefall-zh-aishell3.tar.bz2", "vits", "vits-icefall-zh-aishell3"),
+        ("vits-melo-tts-zh_en.tar.bz2", "vits", "vits-melo-tts-zh_en"),
+        ("vits-zh-ll.tar.bz2", "vits", "vits-zh-ll"),
         ("kokoro-int8-multi-lang-v1_1.tar.bz2", "kokoro", "kokoro-int8-multi-lang-v1_1"),
         ("kokoro-int8-multi-lang-v1_0.tar.bz2", "kokoro", "kokoro-int8-multi-lang-v1_0"),
-        ("vits-zh-ll.tar.bz2", "vits", "vits-zh-ll"),
-        ("vits-melo-tts-zh_en.tar.bz2", "vits", "vits-melo-tts-zh_en"),
-        ("vits-icefall-zh-aishell3.tar.bz2", "vits", "vits-icefall-zh-aishell3"),
     ]
 
     chosen = None
@@ -248,9 +248,17 @@ def fetch_neural_model(assets_model_dir: Path):
         "modelType": model_type,
         "modelId": model_id,
         "displayName": (
-            "内置神经网络 · Kokoro v1.1 真人多音色 (纯离线)"
-            if "v1_1" in model_id
-            else ("内置神经网络 · Kokoro v1.0 真人多音色 (纯离线)" if model_type == "kokoro" else f"内置神经网络 · {model_id} (纯离线)")
+            "内置极速 VITS · AISHELL-3 中文多音色 (纯离线)"
+            if "aishell3" in model_id
+            else (
+                "内置极速 VITS · MeloTTS 中英多音色 (纯离线)"
+                if "melo" in model_id
+                else (
+                    "内置神经网络 · Kokoro v1.1 真人多音色 (纯离线)"
+                    if "v1_1" in model_id
+                    else f"内置神经网络 · {model_id} (纯离线)"
+                )
+            )
         ),
         "modelFile": model_file,
         "voicesFile": voices_file,
