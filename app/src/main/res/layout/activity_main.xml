@@ -42,7 +42,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="7dp"
             android:paddingBottom="2dp"
-            android:text="v1.0.04"
+            android:text="v1.0.05"
             android:textColor="@color/brand_dark"
             android:textSize="11sp"
             android:textStyle="bold" />

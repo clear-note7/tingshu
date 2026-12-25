@@ -67,6 +67,145 @@ object TtsAudioExporter {
         return result
     }
 
+    // ==================== Sherpa-ONNX Built-in Neural Engine Exporters ====================
+
+    suspend fun exportSherpaToWav(
+        context: Context,
+        sherpa: SherpaTtsEngine,
+        text: String,
+        outputUri: Uri,
+        targetSampleRate: Int?,
+        resolveChunk: (chunk: String, prevChunk: String) -> Pair<Int, Float>,
+        onProgress: (current: Int, total: Int) -> Unit
+    ) {
+        val chunks = splitTextIntoChunks(text, 100)
+        if (chunks.isEmpty()) throw IllegalArgumentException("没有可转换的文字内容")
+
+        val tempDir = File(context.cacheDir, "sherpa_wav_${UUID.randomUUID()}")
+        tempDir.mkdirs()
+        val tempFiles = mutableListOf<File>()
+
+        try {
+            chunks.forEachIndexed { index, chunk ->
+                withContext(Dispatchers.Main) { onProgress(index + 1, chunks.size) }
+                val prevChunk = if (index > 0) chunks[index - 1] else ""
+                val (sid, speed) = resolveChunk(chunk, prevChunk)
+                val prepared = withContext(Dispatchers.Default) {
+                    val generated = sherpa.generate(chunk, sid, speed)
+                    val rawFile = File(tempDir, "chunk_$index.wav")
+                    writeFloatPcmToWav(generated.samples, generated.sampleRate, rawFile)
+                    if (targetSampleRate != null && targetSampleRate != generated.sampleRate) {
+                        resampleWavPcm16(rawFile, File(tempDir, "chunk_rs_$index.wav"), targetSampleRate)
+                    } else {
+                        rawFile
+                    }
+                }
+                tempFiles.add(prepared)
+            }
+
+            withContext(Dispatchers.IO) {
+                val out = context.contentResolver.openOutputStream(outputUri)
+                    ?: throw IllegalStateException("无法创建目标 WAV 文件")
+                out.use { WavMerger.mergeWavFiles(tempFiles, it) }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    suspend fun exportSherpaToM4a(
+        context: Context,
+        sherpa: SherpaTtsEngine,
+        text: String,
+        outputUri: Uri,
+        targetSampleRate: Int,
+        bitrateKbps: Int,
+        resolveChunk: (chunk: String, prevChunk: String) -> Pair<Int, Float>,
+        onProgress: (current: Int, total: Int, phase: String) -> Unit
+    ) {
+        val chunks = splitTextIntoChunks(text, 100)
+        if (chunks.isEmpty()) throw IllegalArgumentException("没有可转换的文字内容")
+
+        val tempDir = File(context.cacheDir, "sherpa_m4a_${UUID.randomUUID()}")
+        tempDir.mkdirs()
+        val tempFiles = mutableListOf<File>()
+
+        try {
+            chunks.forEachIndexed { index, chunk ->
+                withContext(Dispatchers.Main) { onProgress(index + 1, chunks.size, "神经网络合成中") }
+                val prevChunk = if (index > 0) chunks[index - 1] else ""
+                val (sid, speed) = resolveChunk(chunk, prevChunk)
+                val prepared = withContext(Dispatchers.Default) {
+                    val generated = sherpa.generate(chunk, sid, speed)
+                    val rawFile = File(tempDir, "chunk_$index.wav")
+                    writeFloatPcmToWav(generated.samples, generated.sampleRate, rawFile)
+                    if (targetSampleRate != generated.sampleRate) {
+                        resampleWavPcm16(rawFile, File(tempDir, "chunk_rs_$index.wav"), targetSampleRate)
+                    } else {
+                        rawFile
+                    }
+                }
+                tempFiles.add(prepared)
+            }
+
+            withContext(Dispatchers.Main) {
+                onProgress(chunks.size, chunks.size, "编码 ${bitrateKbps}kbps")
+            }
+
+            withContext(Dispatchers.IO) {
+                val mergedWav = File(tempDir, "merged.wav")
+                mergedWav.outputStream().use { WavMerger.mergeWavFiles(tempFiles, it) }
+
+                val encodedM4a = File(tempDir, "output.m4a")
+                AudioEncoder.encodeWavToM4a(
+                    wavFile = mergedWav,
+                    m4aFile = encodedM4a,
+                    sampleRate = targetSampleRate,
+                    bitrateKbps = bitrateKbps
+                )
+
+                val out = context.contentResolver.openOutputStream(outputUri)
+                    ?: throw IllegalStateException("无法创建目标 M4A 文件")
+                out.use { dst ->
+                    encodedM4a.inputStream().use { src -> src.copyTo(dst) }
+                    dst.flush()
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun writeFloatPcmToWav(samples: FloatArray, sampleRate: Int, outFile: File) {
+        val dataSize = samples.size * 2
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray(Charsets.US_ASCII))
+        header.putInt(36 + dataSize)
+        header.put("WAVE".toByteArray(Charsets.US_ASCII))
+        header.put("fmt ".toByteArray(Charsets.US_ASCII))
+        header.putInt(16)
+        header.putShort(1) // PCM
+        header.putShort(1) // Mono
+        header.putInt(sampleRate)
+        header.putInt(sampleRate * 2)
+        header.putShort(2)
+        header.putShort(16)
+        header.put("data".toByteArray(Charsets.US_ASCII))
+        header.putInt(dataSize)
+
+        val pcmBuf = ByteBuffer.allocate(dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        for (s in samples) {
+            val clamped = s.coerceIn(-1.0f, 1.0f)
+            pcmBuf.putShort((clamped * 32767.0f).toInt().toShort())
+        }
+        outFile.outputStream().use { fos ->
+            fos.write(header.array())
+            fos.write(pcmBuf.array())
+        }
+    }
+
+    // ==================== Android System / MultiTTS Exporters ====================
+
     suspend fun exportToWav(
         context: Context,
         tts: TextToSpeech,

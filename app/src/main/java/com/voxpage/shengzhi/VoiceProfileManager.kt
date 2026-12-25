@@ -14,22 +14,20 @@ enum class EmotionStyle(
     val pitchDelta: Float
 ) {
     NEUTRAL("自然旁白", 0.00f, 0.00f),
-    GENTLE("温柔治愈", -0.14f, 0.08f),
-    CHEERFUL("开心轻快", 0.16f, 0.14f),
-    PASSIONATE("激昂热血", 0.22f, 0.16f),
-    SUSPENSE("低沉悬疑", -0.18f, -0.16f),
-    SAD("悲伤深情", -0.22f, -0.10f),
-    ANGRY("愤怒爆发", 0.20f, -0.12f)
+    GENTLE("温柔治愈", -0.10f, 0.05f),
+    CHEERFUL("开心轻快", 0.12f, 0.08f),
+    PASSIONATE("激昂热血", 0.16f, 0.10f),
+    SUSPENSE("低沉悬疑", -0.14f, -0.10f),
+    SAD("悲伤深情", -0.16f, -0.07f),
+    ANGRY("愤怒爆发", 0.15f, -0.08f)
 }
 
 data class VoicePreset(
     val displayName: String,
     val locale: Locale,
     val gender: VoiceGender = VoiceGender.NEUTRAL,
-    val pitchOffset: Float = 0.0f,
-    val rateOffset: Float = 0.0f,
     val isMultiRole: Boolean = false,
-    val preferredKeywords: List<String> = emptyList(),
+    val isPassthrough: Boolean = false,
     val directVoiceName: String? = null
 )
 
@@ -43,140 +41,24 @@ data class ResolvedSpeakParams(
 
 object VoiceProfileManager {
 
-    fun buildCuratedPresets(): List<VoicePreset> = listOf(
-        VoicePreset(
-            displayName = "小露-超品质（温柔女声）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.FEMALE,
-            pitchOffset = 0.04f,
-            rateOffset = -0.02f,
-            preferredKeywords = listOf("xiaolu", "lu", "female", "f", "woman")
-        ),
-        VoicePreset(
-            displayName = "小露-高品质（温柔女声）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.FEMALE,
-            pitchOffset = 0.02f,
-            rateOffset = 0.0f,
-            preferredKeywords = listOf("xiaolu", "lu", "female", "f", "woman")
-        ),
-        VoicePreset(
-            displayName = "多角色智能配音（旁白+男女对话）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.NEUTRAL,
-            isMultiRole = true
-        ),
-        VoicePreset(
-            displayName = "豆包风格 · 甜美知性女声（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.FEMALE,
-            pitchOffset = 0.08f,
-            rateOffset = 0.02f,
-            preferredKeywords = listOf("doubao", "xiaoxiao", "zh-cn", "female", "f")
-        ),
-        VoicePreset(
-            displayName = "豆包风格 · 磁性沉稳男声（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.MALE,
-            pitchOffset = -0.18f,
-            rateOffset = -0.03f,
-            preferredKeywords = listOf("doubao", "yunxi", "yunjian", "male", "m")
-        ),
-        VoicePreset(
-            displayName = "MultiTTS · 阳光青年男声（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.MALE,
-            pitchOffset = -0.10f,
-            rateOffset = 0.04f,
-            preferredKeywords = listOf("multitts", "multi", "male", "yunxi", "m")
-        ),
-        VoicePreset(
-            displayName = "MultiTTS · 灵动少女女声（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.FEMALE,
-            pitchOffset = 0.14f,
-            rateOffset = 0.05f,
-            preferredKeywords = listOf("multitts", "multi", "female", "xiaoyi", "f")
-        ),
-        VoicePreset(
-            displayName = "番茄畅听风格 · 温润说书女声（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.FEMALE,
-            pitchOffset = 0.00f,
-            rateOffset = -0.04f,
-            preferredKeywords = listOf("fanqie", "story", "xiaochen", "female", "f")
-        ),
-        VoicePreset(
-            displayName = "番茄畅听风格 · 浑厚评书男声（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.MALE,
-            pitchOffset = -0.22f,
-            rateOffset = -0.05f,
-            preferredKeywords = listOf("fanqie", "story", "yunjian", "male", "m")
-        ),
-        VoicePreset(
-            displayName = "开源免费 · 清甜女声（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.FEMALE,
-            pitchOffset = 0.12f,
-            rateOffset = 0.02f,
-            preferredKeywords = listOf("sherpa", "vits", "piper", "espeak", "female", "f")
-        ),
-        VoicePreset(
-            displayName = "开源免费 · 浑厚大叔音（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.MALE,
-            pitchOffset = -0.26f,
-            rateOffset = -0.06f,
-            preferredKeywords = listOf("sherpa", "vits", "piper", "espeak", "male", "m")
-        ),
-        VoicePreset(
-            displayName = "开源免费 · 清朗少年音（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.MALE,
-            pitchOffset = 0.06f,
-            rateOffset = 0.06f,
-            preferredKeywords = listOf("sherpa", "vits", "boy", "youth", "male")
-        ),
-        VoicePreset(
-            displayName = "开源免费 · 温柔御姐音（离线）",
-            locale = Locale.SIMPLIFIED_CHINESE,
-            gender = VoiceGender.FEMALE,
-            pitchOffset = -0.06f,
-            rateOffset = -0.05f,
-            preferredKeywords = listOf("sherpa", "vits", "female", "woman")
-        ),
-        VoicePreset(
-            displayName = "中文（普通话）",
-            locale = Locale.SIMPLIFIED_CHINESE
-        ),
-        VoicePreset(
-            displayName = "中文（繁体）",
-            locale = Locale.TRADITIONAL_CHINESE
-        ),
-        VoicePreset(
-            displayName = "English (US)",
-            locale = Locale.US
-        ),
-        VoicePreset(
-            displayName = "English (UK)",
-            locale = Locale.UK
-        ),
-        VoicePreset(
-            displayName = "日本語",
-            locale = Locale.JAPANESE
-        ),
-        VoicePreset(
-            displayName = "系统默认",
-            locale = Locale.getDefault()
-        )
-    )
+    const val ENGINE_SHERPA_BUILTIN = "__SHERPA_ONNX_BUILTIN__"
 
-    fun discoverEngineChoices(tts: TextToSpeech): List<Pair<String, String?>> {
+    /**
+     * 发现手机上真实可用的本地离线 TTS 引擎（内置 Sherpa-ONNX 排第一，随后是 MultiTTS / 系统引擎等）
+     */
+    fun discoverEngineChoices(
+        tts: TextToSpeech?,
+        hasBundledSherpa: Boolean,
+        sherpaLabel: String
+    ): List<Pair<String, String?>> {
         val result = mutableListOf<Pair<String, String?>>()
-        result.add("系统默认引擎" to null)
+        if (hasBundledSherpa) {
+            result.add(sherpaLabel to ENGINE_SHERPA_BUILTIN)
+        }
+        result.add("系统默认引擎 (直通原声)" to null)
+
         val engines = try {
-            tts.engines ?: emptyList()
+            tts?.engines ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }
@@ -184,9 +66,9 @@ object VoiceProfileManager {
             val pkg = info.name ?: continue
             val rawLabel = info.label?.takeIf { it.isNotBlank() } ?: pkg
             val tag = when {
-                pkg.contains("multitts", true) || rawLabel.contains("multitts", true) -> "MultiTTS (离线)"
-                pkg.contains("sherpa", true) || rawLabel.contains("sherpa", true) -> "Sherpa-ONNX 开源离线"
-                pkg.contains("espeak", true) || rawLabel.contains("espeak", true) -> "eSpeak 开源离线"
+                pkg.contains("multitts", true) || rawLabel.contains("multitts", true) -> "MultiTTS (直通真实音源)"
+                pkg.contains("sherpa", true) || rawLabel.contains("sherpa", true) -> "Sherpa-ONNX 外部引擎"
+                pkg.contains("espeak", true) || rawLabel.contains("espeak", true) -> "eSpeak 开源引擎"
                 pkg.contains("ttsserver", true) || pkg.contains("ttsrv", true) -> "TTS Server (本机)"
                 pkg.contains("iflytek", true) -> "讯飞语音 ($rawLabel)"
                 else -> rawLabel
@@ -207,51 +89,80 @@ object VoiceProfileManager {
         }
     }
 
-    fun buildFullPresetList(tts: TextToSpeech): List<VoicePreset> {
+    /**
+     * 针对外部/系统 TTS 引擎（如 MultiTTS），绝不伪造假音色，只列出「原声直通」+ 真实枚举到的本机离线音色
+     */
+    fun buildRealAndroidTtsPresets(tts: TextToSpeech): List<VoicePreset> {
         val list = mutableListOf<VoicePreset>()
-        val curated = buildCuratedPresets()
-        for (preset in curated) {
-            val avail = try {
-                tts.isLanguageAvailable(preset.locale)
-            } catch (_: Exception) {
-                TextToSpeech.LANG_AVAILABLE
-            }
-            if (avail >= TextToSpeech.LANG_AVAILABLE ||
-                preset.locale == Locale.SIMPLIFIED_CHINESE ||
-                preset.displayName == "系统默认"
-            ) {
-                list.add(preset)
-            }
-        }
+        list.add(
+            VoicePreset(
+                displayName = "引擎原声直通（保留 MultiTTS/系统原配音色）",
+                locale = Locale.SIMPLIFIED_CHINESE,
+                isPassthrough = true
+            )
+        )
+        list.add(
+            VoicePreset(
+                displayName = "多角色智能配音（调用本机男女离线音色）",
+                locale = Locale.SIMPLIFIED_CHINESE,
+                isMultiRole = true
+            )
+        )
 
-        // Append locally installed offline voices (e.g. MultiTTS / Sherpa-ONNX / eSpeak / System voice packs)
         val offlineVoices = getOfflineVoices(tts)
             .filter { v ->
                 val lang = v.locale?.language.orEmpty()
                 lang == "zh" || lang == "en" || lang == "ja"
             }
-            .take(30)
+            .take(50)
 
         for (v in offlineVoices) {
             val shortName = v.name.substringAfterLast('#').ifBlank { v.name }
             val localeTag = v.locale?.toLanguageTag().orEmpty()
-            val label = "本机离线 · $shortName ($localeTag)"
             list.add(
                 VoicePreset(
-                    displayName = label,
+                    displayName = "本机离线 · $shortName ($localeTag)",
                     locale = v.locale ?: Locale.SIMPLIFIED_CHINESE,
                     directVoiceName = v.name
                 )
             )
         }
+
+        if (offlineVoices.isEmpty()) {
+            list.add(VoicePreset("中文（普通话）", Locale.SIMPLIFIED_CHINESE))
+            list.add(VoicePreset("English (US)", Locale.US))
+        }
         return list
+    }
+
+    fun computeEmotionProsody(
+        emotion: EmotionStyle,
+        emotionIntensity: Float,
+        userRate: Float,
+        userPitch: Float,
+        segmentText: String
+    ): Pair<Float, Float> {
+        val intensity = emotionIntensity.coerceIn(0f, 1f)
+        var pPitch = 0f
+        var pRate = 0f
+        if (segmentText.contains("！") || segmentText.contains("!")) {
+            pPitch += 0.06f * intensity
+            pRate += 0.05f * intensity
+        } else if (segmentText.contains("？") || segmentText.contains("?")) {
+            pPitch += 0.05f * intensity
+        } else if (segmentText.contains("……") || segmentText.contains("...")) {
+            pRate -= 0.08f * intensity
+            pPitch -= 0.03f * intensity
+        }
+        val finalRate = (userRate + emotion.rateDelta * intensity + pRate).coerceIn(0.5f, 2.2f)
+        val finalPitch = (userPitch + emotion.pitchDelta * intensity + pPitch).coerceIn(0.5f, 1.8f)
+        return Pair(finalRate, finalPitch)
     }
 
     fun resolveBestVoice(
         tts: TextToSpeech,
         locale: Locale,
         gender: VoiceGender,
-        keywords: List<String>,
         directVoiceName: String? = null
     ): Voice? {
         val offline = getOfflineVoices(tts)
@@ -266,8 +177,8 @@ object VoiceProfileManager {
         }
         val pool = if (langMatches.isNotEmpty()) langMatches else offline
 
-        val maleHints = listOf("male", "man", "boy", "yunxi", "yunjian", "yunyang", "男", "-m-", "_m_", "dfd", "cdo")
-        val femaleHints = listOf("female", "woman", "girl", "xiaoxiao", "xiaoyi", "xiaolu", "女", "-f-", "_f_", "cdd", "cbd")
+        val maleHints = listOf("male", "man", "boy", "yunxi", "yunjian", "yunyang", "男", "-m-", "_m_")
+        val femaleHints = listOf("female", "woman", "girl", "xiaoxiao", "xiaoyi", "xiaolu", "女", "-f-", "_f_")
 
         var best: Voice? = null
         var bestScore = Int.MIN_VALUE
@@ -275,9 +186,6 @@ object VoiceProfileManager {
             val lower = v.name.lowercase(Locale.US)
             var score = v.quality / 100
             if (v.locale == locale) score += 10
-            for (kw in keywords) {
-                if (lower.contains(kw.lowercase(Locale.US))) score += 12
-            }
             when (gender) {
                 VoiceGender.MALE -> {
                     if (maleHints.any { lower.contains(it) }) score += 20
@@ -297,9 +205,6 @@ object VoiceProfileManager {
         return best
     }
 
-    /**
-     * 计算单段文本的动态朗读参数（结合角色预设 + 多角色对话识别 + 情绪与情感强度 0..100%）
-     */
     fun resolveParamsForSegment(
         tts: TextToSpeech,
         preset: VoicePreset,
@@ -310,81 +215,56 @@ object VoiceProfileManager {
         segmentText: String,
         previousContext: String = ""
     ): ResolvedSpeakParams {
-        val intensity = emotionIntensity.coerceIn(0f, 1f)
-        var effectiveGender = preset.gender
-        var rolePitchDelta = preset.pitchOffset
-        var roleRateDelta = preset.rateOffset
-        var roleLabel = preset.displayName
+        val (rate, pitch) = computeEmotionProsody(emotion, emotionIntensity, userRate, userPitch, segmentText)
 
+        if (preset.isPassthrough) {
+            // Pure passthrough: never override engine's own configured voice (e.g. MultiTTS Xiaolu)
+            return ResolvedSpeakParams(
+                voice = null,
+                locale = preset.locale,
+                rate = rate,
+                pitch = pitch,
+                roleLabel = "原声直通"
+            )
+        }
+
+        var effectiveGender = preset.gender
+        var roleLabel = preset.displayName
         if (preset.isMultiRole) {
             val trimmed = segmentText.trim()
             val isDialogue = trimmed.startsWith("“") || trimmed.startsWith("\"") ||
                 trimmed.startsWith("「") || trimmed.startsWith("『") ||
                 trimmed.contains("“") || trimmed.contains("「")
-
             if (isDialogue) {
-                val contextProbe = (previousContext + " " + trimmed)
+                val probe = "$previousContext $trimmed"
                 val femaleCue = Regex("她|少女|女孩|女子|小姐|姑娘|夫人|母亲|妈妈|姐姐|妹妹|女声|娇声|轻声道")
                 val maleCue = Regex("他|少年|男孩|男子|先生|大叔|老者|父亲|爸爸|哥哥|弟弟|汉子|沉声道|喝道")
-                val fHit = femaleCue.containsMatchIn(contextProbe)
-                val mHit = maleCue.containsMatchIn(contextProbe)
-                if (fHit && !mHit) {
-                    effectiveGender = VoiceGender.FEMALE
-                    rolePitchDelta = 0.12f
-                    roleRateDelta = 0.03f
-                    roleLabel = "女角对话"
-                } else if (mHit && !fHit) {
-                    effectiveGender = VoiceGender.MALE
-                    rolePitchDelta = -0.18f
-                    roleRateDelta = -0.02f
-                    roleLabel = "男角对话"
-                } else {
-                    // Alternate softly by hash if no explicit pronoun cue
-                    val pickFemale = (trimmed.length % 2 == 0)
-                    effectiveGender = if (pickFemale) VoiceGender.FEMALE else VoiceGender.MALE
-                    rolePitchDelta = if (pickFemale) 0.10f else -0.15f
-                    roleRateDelta = 0.02f
-                    roleLabel = if (pickFemale) "角色女声" else "角色男声"
+                val fHit = femaleCue.containsMatchIn(probe)
+                val mHit = maleCue.containsMatchIn(probe)
+                effectiveGender = when {
+                    fHit && !mHit -> VoiceGender.FEMALE
+                    mHit && !fHit -> VoiceGender.MALE
+                    trimmed.length % 2 == 0 -> VoiceGender.FEMALE
+                    else -> VoiceGender.MALE
                 }
+                roleLabel = if (effectiveGender == VoiceGender.FEMALE) "女角对话" else "男角对话"
             } else {
-                effectiveGender = VoiceGender.NEUTRAL
-                rolePitchDelta = -0.02f
-                roleRateDelta = -0.02f
                 roleLabel = "旁白"
             }
         }
-
-        // Dynamic punctuation prosody scaled by emotionIntensity
-        var punctuationPitch = 0f
-        var punctuationRate = 0f
-        if (segmentText.contains("！") || segmentText.contains("!")) {
-            punctuationPitch += 0.10f * intensity
-            punctuationRate += 0.08f * intensity
-        } else if (segmentText.contains("？") || segmentText.contains("?")) {
-            punctuationPitch += 0.08f * intensity
-        } else if (segmentText.contains("……") || segmentText.contains("...")) {
-            punctuationRate -= 0.10f * intensity
-            punctuationPitch -= 0.05f * intensity
-        }
-
-        val finalRate = (userRate + roleRateDelta + emotion.rateDelta * intensity + punctuationRate)
-            .coerceIn(0.5f, 2.2f)
-        val finalPitch = (userPitch + rolePitchDelta + emotion.pitchDelta * intensity + punctuationPitch)
-            .coerceIn(0.5f, 1.8f)
 
         val voice = resolveBestVoice(
             tts = tts,
             locale = preset.locale,
             gender = effectiveGender,
-            keywords = preset.preferredKeywords,
             directVoiceName = if (preset.isMultiRole) null else preset.directVoiceName
         )
 
         return ResolvedSpeakParams(
             voice = voice,
             locale = preset.locale,
-            rate = finalRate,
-            pitch = finalPitch,
+            rate = rate,
+            pitch = pitch,
             roleLabel = roleLabel
         )
     }

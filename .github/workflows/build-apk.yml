@@ -30,6 +30,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Download & bundle Sherpa-ONNX AAR + Open-Source Neural TTS Model
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/fetch_sherpa_assets.py
+          ls -lh app/libs/sherpa-onnx.aar
+          ls -lh app/src/main/assets/sherpa_tts_model/
+
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -49,6 +57,7 @@ jobs:
           APK_NAME="shengzhi-v${VER}-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          ls -lh "dist/${APK_NAME}"
           echo "=== APK Signing Certificate (must match previous versions for overwrite install) ==="
           keytool -printcert -jarfile "dist/${APK_NAME}" | grep -E "Owner:|SHA256:" || true
 
@@ -66,13 +75,15 @@ jobs:
           TAG="v${{ steps.pkg.outputs.version }}"
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
-          声纸 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 支持 TXT / PDF 离线转语音朗读及导出 WAV 音频
-          - 支持实时语音转文字、音频文件播放/识别及导出 TXT / PDF
-          - 固定包名与固定签名密钥，后续版本直接覆盖安装，无需卸载旧版
+          听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
+          - 内置 Sherpa-ONNX 开源神经网络真人离线语音引擎（随 APK 打包，装好即用，无联网权限）
+          - 支持真实男女多音色、多角色智能对话切换，并保留 MultiTTS / 系统本地引擎无篡改直通
+          - 支持点击 TXT 任意位置播放、下滑长方形快滑条、暂停原位置续播、±5秒/±15秒跳转
+          - 支持 44100/48000 Hz 采样率、128/192/256/320 kbps 比特率离线导出 WAV / M4A 及进度条百分比耗时
+          - 固定包名与固定签名密钥，可直接覆盖安装旧版本
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber
           else
-            gh release create "$TAG" "$APK_PATH" --title "声纸 VoxPage ${TAG}" --notes-file release_notes.txt
+            gh release create "$TAG" "$APK_PATH" --title "听书 VoxPage ${TAG}" --notes-file release_notes.txt
           fi

@@ -9,4 +9,6 @@
 /captures
 .externalNativeBuild
 .cxx
+/app/libs/*.aar
+/app/src/main/assets/sherpa_tts_model/
 !keystore/shengzhi-release.jks

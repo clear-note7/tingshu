@@ -11,10 +11,14 @@ android {
         applicationId = "com.voxpage.shengzhi"
         minSdk = 26
         targetSdk = 34
-        // 版本升级规则：后续版本保持 applicationId 和 keystore/shengzhi-release.jks 不变，
-        // 仅递增 versionCode（如 10002）与 versionName（如 "1.0.02"），即可直接覆盖安装。
-        versionCode = 10004
-        versionName = "1.0.04"
+        // 版本升级规则：保持 applicationId 和 keystore/shengzhi-release.jks 不变，
+        // 递增 versionCode 与 versionName 即可直接覆盖安装。
+        versionCode = 10005
+        versionName = "1.0.05"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
@@ -71,4 +75,8 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    val sherpaAar = file("libs/sherpa-onnx.aar")
+    if (sherpaAar.exists()) {
+        implementation(files(sherpaAar))
+    }
 }

@@ -7,6 +7,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
@@ -42,8 +45,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -129,7 +135,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnExportTxt: TextView
     private lateinit var btnExportPdf: TextView
 
-    // TTS & Voice / Emotion state
+    // Built-in Sherpa-ONNX Neural TTS engine
+    private lateinit var sherpaEngine: SherpaTtsEngine
+    private var hasBundledSherpa = false
+    private var usingSherpaBuiltin = false
+    private var sherpaLabel = "内置神经网络真人语音 (纯离线)"
+    private var selectedSherpaSpeaker: SherpaSpeakerOption? = null
+    private var sherpaPlayJob: Job? = null
+    @Volatile
+    private var activeAudioTrack: AudioTrack? = null
+
+    // Android System / MultiTTS engine
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var isSpeaking = false
@@ -151,9 +167,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var selectedEnginePackage: String? = null
     private var suppressEngineSelect = false
 
-    private var voicePresets = listOf<VoicePreset>()
-    private var selectedPreset: VoicePreset = VoiceProfileManager.buildCuratedPresets().first()
-    private var selectedLocale: Locale = Locale.SIMPLIFIED_CHINESE
+    private var androidVoicePresets = listOf<VoicePreset>()
+    private var selectedAndroidPreset: VoicePreset = VoicePreset(
+        displayName = "引擎原声直通",
+        locale = Locale.SIMPLIFIED_CHINESE,
+        isPassthrough = true
+    )
 
     // Export audio parameters (Sample rate: 44100 / 48000; Bitrate: 128 / 192 / 256 / 320 kbps)
     private val sampleRateOptions = listOf(44100, 48000)
@@ -256,6 +275,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(R.layout.activity_main)
 
         PdfHelper.init(this)
+        sherpaEngine = SherpaTtsEngine(this)
+        hasBundledSherpa = sherpaEngine.isBundledModelPresent()
+        usingSherpaBuiltin = hasBundledSherpa
+        selectedEnginePackage = if (hasBundledSherpa) VoiceProfileManager.ENGINE_SHERPA_BUILTIN else null
+
         bindViews()
         setupVersionBadge()
         setupTabs()
@@ -264,14 +288,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setupEditorAndExports()
         setupTapToPlayAndFastScroll()
 
-        initTtsEngine(null)
+        // Initialize Android TTS (also discovers installed MultiTTS/system engines)
+        initAndroidTts(null)
+
+        // Initialize bundled Sherpa-ONNX neural model asynchronously
+        if (hasBundledSherpa) {
+            setBusy(true, "正在准备内置神经网络真人语音模型…")
+            uiScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    sherpaEngine.initialize { progressMsg ->
+                        runOnUiThread { setStatus(progressMsg) }
+                    }
+                }
+                res.onSuccess { manifest ->
+                    sherpaLabel = manifest.displayName
+                    refreshEngineSpinner()
+                    if (usingSherpaBuiltin) {
+                        populateSherpaVoiceSpinner()
+                    }
+                    setBusy(false, "就绪 · ${manifest.displayName}（共 ${sherpaEngine.numSpeakers} 个真人音色）· 点正文即可播放")
+                }.onFailure { err ->
+                    hasBundledSherpa = false
+                    usingSherpaBuiltin = false
+                    selectedEnginePackage = null
+                    refreshEngineSpinner()
+                    populateAndroidVoiceSpinner()
+                    setBusy(false, "内置神经网络加载失败（${err.message}），已切回本机 TTS 引擎")
+                }
+            }
+        }
     }
 
-    private fun initTtsEngine(enginePackage: String?) {
+    private fun initAndroidTts(enginePackage: String?) {
         ttsReady = false
         tts?.stop()
         tts?.shutdown()
-        selectedEnginePackage = enginePackage
         tts = if (enginePackage.isNullOrBlank()) {
             TextToSpeech(this, this)
         } else {
@@ -354,8 +405,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 selectedEmotion = EmotionStyle.values()[pos]
                 if (isSpeaking) {
-                    val cur = getCurrentTtsOffset(etContent.text.length)
-                    startSpeaking(cur)
+                    startSpeaking(getCurrentTtsOffset(etContent.text.length))
                 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -432,9 +482,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.04"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.05"
         } catch (_: Exception) {
-            "1.0.04"
+            "1.0.05"
         }
         tvVersion.text = "v$ver"
     }
@@ -528,10 +578,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 speechPitch = 0.5f + progress * 0.1f
                 tvPitch.text = String.format(Locale.US, "音调 %.1fx", speechPitch)
                 tts?.setPitch(speechPitch)
+                if (usingSherpaBuiltin) {
+                    try {
+                        activeAudioTrack?.let { tr ->
+                            if (tr.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                                tr.playbackParams = tr.playbackParams.setPitch(speechPitch.coerceIn(0.5f, 1.8f))
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {
-                if (isSpeaking) {
+                if (isSpeaking && !usingSherpaBuiltin) {
                     startSpeaking(getCurrentTtsOffset(etContent.text.length))
                 }
             }
@@ -564,8 +623,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnTtsForward15.setOnClickListener { seekSpeakingBySeconds(15) }
 
         btnExportWav.setOnClickListener {
-            if (!ttsReady) {
-                toast("语音引擎正在初始化或系统未安装离线语音包")
+            if (!isActiveVoiceEngineReady()) {
+                toast("语音引擎正在加载中，请稍候")
                 return@setOnClickListener
             }
             if (etContent.text.toString().trim().isEmpty()) {
@@ -578,8 +637,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         btnExportM4a.setOnClickListener {
-            if (!ttsReady) {
-                toast("语音引擎正在初始化或系统未安装离线语音包")
+            if (!isActiveVoiceEngineReady()) {
+                toast("语音引擎正在加载中，请稍候")
                 return@setOnClickListener
             }
             if (etContent.text.toString().trim().isEmpty()) {
@@ -590,6 +649,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val fileName = "${buildBaseFileName()}_${selectedSampleRate}Hz_${selectedBitrateKbps}kbps.m4a"
             createM4aLauncher.launch(fileName)
         }
+    }
+
+    private fun isActiveVoiceEngineReady(): Boolean {
+        return if (usingSherpaBuiltin) sherpaEngine.isReady else (ttsReady && tts != null)
     }
 
     private fun setupAudioToDocControls() {
@@ -769,7 +832,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         var downTime = 0L
         var moved = false
 
-        // 1. Tap anywhere inside TXT to play from that exact character position
         etContent.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -816,7 +878,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             false
         }
 
-        // 2. Show rectangular fast-scroll thumb when scrolling down/up
         etContent.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
             if (scrollY != oldScrollY && !isDraggingFastScroll) {
                 showFastScrollTemporarily()
@@ -824,7 +885,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        // 3. Drag or tap the rectangular fast-scroll track to jump smoothly to any position
         fastScrollTrack.setOnTouchListener { _, event ->
             val maxScroll = computeEditorMaxScroll()
             if (maxScroll <= 0) return@setOnTouchListener false
@@ -892,32 +952,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    // ==================== TTS ====================
+    // ==================== Engine & Voice Spinners ====================
 
-    override fun onInit(status: Int) {
-        if (status != TextToSpeech.SUCCESS) {
-            ttsReady = false
-            setStatus("系统 TTS 语音引擎不可用，请在手机设置中检查离线文字转语音引擎")
-            return
-        }
-
-        ttsReady = true
-        val engine = tts ?: return
-        engine.setSpeechRate(speechRate)
-        engine.setPitch(speechPitch)
-
-        // Populate Offline Engine Selector (only once or refresh safely)
-        engineChoices = VoiceProfileManager.discoverEngineChoices(engine)
+    private fun refreshEngineSpinner() {
+        engineChoices = VoiceProfileManager.discoverEngineChoices(
+            tts = tts,
+            hasBundledSherpa = hasBundledSherpa,
+            sherpaLabel = sherpaLabel
+        )
         suppressEngineSelect = true
-        val engineAdapter = ArrayAdapter(
+        val adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_item,
             engineChoices.map { it.first }
         )
-        engineAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        spinnerEngine.adapter = engineAdapter
-        val curEngineIdx = engineChoices.indexOfFirst { it.second == selectedEnginePackage }.coerceAtLeast(0)
-        spinnerEngine.setSelection(curEngineIdx)
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerEngine.adapter = adapter
+
+        val targetPkg = if (usingSherpaBuiltin) VoiceProfileManager.ENGINE_SHERPA_BUILTIN else selectedEnginePackage
+        val idx = engineChoices.indexOfFirst { it.second == targetPkg }.coerceAtLeast(0)
+        spinnerEngine.setSelection(idx)
         spinnerEngine.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 if (suppressEngineSelect) {
@@ -925,62 +979,101 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     return
                 }
                 val chosenPkg = engineChoices[pos].second
-                if (chosenPkg != selectedEnginePackage) {
-                    if (isSpeaking) pauseSpeaking()
-                    setStatus("正在切换本地离线引擎：${engineChoices[pos].first}…")
-                    initTtsEngine(chosenPkg)
+                val chosenLabel = engineChoices[pos].first
+                if (chosenPkg == VoiceProfileManager.ENGINE_SHERPA_BUILTIN) {
+                    if (!usingSherpaBuiltin) {
+                        if (isSpeaking) pauseSpeaking()
+                        usingSherpaBuiltin = true
+                        selectedEnginePackage = VoiceProfileManager.ENGINE_SHERPA_BUILTIN
+                        populateSherpaVoiceSpinner()
+                        setStatus("已切换到 $chosenLabel（${sherpaEngine.numSpeakers} 个真人音色）")
+                    }
+                } else {
+                    val wasSherpa = usingSherpaBuiltin
+                    if (wasSherpa || chosenPkg != selectedEnginePackage) {
+                        if (isSpeaking) pauseSpeaking()
+                        usingSherpaBuiltin = false
+                        selectedEnginePackage = chosenPkg
+                        setStatus("正在连接本地引擎：$chosenLabel…")
+                        initAndroidTts(chosenPkg)
+                    }
                 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         suppressEngineSelect = false
+    }
 
-        // Populate Voice Presets (Curated + Local Offline Voices)
-        voicePresets = VoiceProfileManager.buildFullPresetList(engine)
-        val labels = voicePresets.map { it.displayName }
-        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
+    private fun populateSherpaVoiceSpinner() {
+        val options = sherpaEngine.speakerOptions
+        if (options.isEmpty()) return
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            options.map { it.displayName }
+        )
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerVoice.adapter = adapter
+        // Default to first single natural Chinese voice (index 1 if index 0 is multi-role)
+        val defaultIdx = if (options.size > 1 && options[0].isMultiRole) 1 else 0
+        spinnerVoice.setSelection(defaultIdx)
+        selectedSherpaSpeaker = options[defaultIdx]
         spinnerVoice.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                selectedPreset = voicePresets[pos]
-                selectedLocale = selectedPreset.locale
-                applyPresetToEngine(engine, selectedPreset)
+                if (!usingSherpaBuiltin) return
+                selectedSherpaSpeaker = options[pos]
                 if (isSpeaking) {
                     startSpeaking(getCurrentTtsOffset(etContent.text.length))
                 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-
-        selectedPreset = voicePresets.first()
-        selectedLocale = selectedPreset.locale
-        applyPresetToEngine(engine, selectedPreset)
-
-        val localCount = VoiceProfileManager.getOfflineVoices(engine).size
-        val engineLabel = engineChoices.getOrNull(curEngineIdx)?.first ?: "系统默认引擎"
-        setStatus("就绪 · $engineLabel（检测到 $localCount 个离线音色）· 点击正文即可播放")
     }
 
-    private fun applyPresetToEngine(engine: TextToSpeech, preset: VoicePreset) {
-        val resolved = VoiceProfileManager.resolveParamsForSegment(
-            tts = engine,
-            preset = preset,
-            emotion = selectedEmotion,
-            emotionIntensity = emotionIntensity,
-            userRate = speechRate,
-            userPitch = speechPitch,
-            segmentText = ""
+    private fun populateAndroidVoiceSpinner() {
+        val engine = tts ?: return
+        androidVoicePresets = VoiceProfileManager.buildRealAndroidTtsPresets(engine)
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            androidVoicePresets.map { it.displayName }
         )
-        engine.language = resolved.locale
-        if (resolved.voice != null) {
-            try {
-                engine.voice = resolved.voice
-            } catch (_: Exception) {}
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerVoice.adapter = adapter
+        selectedAndroidPreset = androidVoicePresets.first()
+        spinnerVoice.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (usingSherpaBuiltin) return
+                selectedAndroidPreset = androidVoicePresets[pos]
+                if (isSpeaking) {
+                    startSpeaking(getCurrentTtsOffset(etContent.text.length))
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        engine.setSpeechRate(resolved.rate)
-        engine.setPitch(resolved.pitch)
     }
+
+    // ==================== Android TTS Callback ====================
+
+    override fun onInit(status: Int) {
+        if (status != TextToSpeech.SUCCESS) {
+            ttsReady = false
+            if (!usingSherpaBuiltin) {
+                setStatus("所选系统 TTS 引擎不可用，请切换回内置神经网络引擎或检查手机设置")
+            }
+            return
+        }
+        ttsReady = true
+        refreshEngineSpinner()
+        if (!usingSherpaBuiltin) {
+            populateAndroidVoiceSpinner()
+            val curLabel = engineChoices.firstOrNull { it.second == selectedEnginePackage }?.first ?: "系统引擎"
+            val localCount = tts?.let { VoiceProfileManager.getOfflineVoices(it).size } ?: 0
+            setStatus("就绪 · $curLabel（原声直通，检测到 $localCount 个本机离线音色）")
+        }
+    }
+
+    // ==================== Unified Playback (Sherpa-ONNX Neural + Android TTS) ====================
 
     private data class IndexedSpeakChunk(
         val startOffset: Int,
@@ -988,14 +1081,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val text: String
     )
 
+    private fun isMultiRoleActive(): Boolean {
+        return if (usingSherpaBuiltin) {
+            selectedSherpaSpeaker?.isMultiRole == true
+        } else {
+            selectedAndroidPreset.isMultiRole
+        }
+    }
+
     private fun buildIndexedSpeakChunks(
         fullText: String,
         fromOffset: Int,
-        maxChunkLen: Int = 100
+        maxChunkLen: Int = 90
     ): List<IndexedSpeakChunk> {
         val len = fullText.length
         val chunks = mutableListOf<IndexedSpeakChunk>()
         var cursor = fromOffset.coerceIn(0, len)
+        val multiRole = isMultiRoleActive()
 
         while (cursor < len) {
             while (cursor < len && fullText[cursor].isWhitespace()) {
@@ -1003,8 +1105,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             if (cursor >= len) break
 
-            // For multi-role dialogue mode, keep quoted dialogue segments cleanly separated
-            if (selectedPreset.isMultiRole) {
+            if (multiRole) {
                 val chStart = fullText[cursor]
                 if (chStart == '“' || chStart == '「' || chStart == '"') {
                     val closeChar = when (chStart) {
@@ -1013,7 +1114,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         else -> '"'
                     }
                     val closeIdx = fullText.indexOf(closeChar, cursor + 1)
-                    if (closeIdx in (cursor + 1) until minOf(len, cursor + 180)) {
+                    if (closeIdx in (cursor + 1) until minOf(len, cursor + 130)) {
                         val endPos = closeIdx + 1
                         chunks.add(IndexedSpeakChunk(cursor, endPos, fullText.substring(cursor, endPos)))
                         cursor = endPos
@@ -1040,7 +1141,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
             if (hardEnd < len) {
                 var bestBreak = -1
-                for (i in hardEnd - 1 downTo cursor + 15) {
+                for (i in hardEnd - 1 downTo cursor + 12) {
                     val ch = fullText[i]
                     if (ch == '。' || ch == '！' || ch == '？' || ch == '；' || ch == '\n' ||
                         ch == '.' || ch == '!' || ch == '?' || ch == ';'
@@ -1050,7 +1151,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 if (bestBreak == -1) {
-                    for (i in hardEnd - 1 downTo cursor + 25) {
+                    for (i in hardEnd - 1 downTo cursor + 22) {
                         val ch = fullText[i]
                         if (ch == '，' || ch == ',' || ch == '、' || ch == ' ') {
                             bestBreak = i + 1
@@ -1079,7 +1180,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun getCurrentTtsOffset(fullLen: Int): Int {
         if (fullLen <= 0) return 0
         if (!isSpeaking) return ttsCharOffset.coerceIn(0, fullLen)
-        if (ttsRangeStartReceived) return ttsCharOffset.coerceIn(0, fullLen)
+        if (usingSherpaBuiltin || ttsRangeStartReceived) return ttsCharOffset.coerceIn(0, fullLen)
         val elapsedSec = ((SystemClock.elapsedRealtime() - ttsActiveChunkStartTimeMs)
             .coerceAtLeast(0L)) / 1000f
         val estInChunk = (elapsedSec * getEffectiveCharsPerSec()).toInt()
@@ -1088,11 +1189,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun startSpeaking(fromOffset: Int? = null) {
-        val engine = tts
-        if (!ttsReady || engine == null) {
-            toast("本地语音引擎尚未就绪")
-            return
-        }
         val fullText = etContent.text.toString()
         if (fullText.trim().isEmpty()) {
             toast("请先输入或导入要朗读的文字")
@@ -1114,6 +1210,217 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val chunks = buildIndexedSpeakChunks(fullText, startPos)
         if (chunks.isEmpty()) return
 
+        if (usingSherpaBuiltin) {
+            if (!sherpaEngine.isReady) {
+                toast("内置神经网络模型正在加载，请稍等几秒")
+                return
+            }
+            startSpeakingSherpa(fullText, chunks)
+        } else {
+            val engine = tts
+            if (!ttsReady || engine == null) {
+                toast("本地语音引擎尚未就绪")
+                return
+            }
+            startSpeakingAndroidTts(engine, fullText, chunks)
+        }
+    }
+
+    private fun resolveSherpaParams(chunkText: String, prevContext: String): Triple<Int, Float, Pair<Float, String>> {
+        val speakerOpt = selectedSherpaSpeaker
+        val (sid, roleLabel) = if (speakerOpt?.isMultiRole == true) {
+            sherpaEngine.resolveMultiRoleSid(chunkText, prevContext)
+        } else {
+            Pair(speakerOpt?.sid ?: 0, speakerOpt?.displayName ?: "内置真人音色")
+        }
+        val (effRate, effPitch) = VoiceProfileManager.computeEmotionProsody(
+            emotion = selectedEmotion,
+            emotionIntensity = emotionIntensity,
+            userRate = speechRate,
+            userPitch = speechPitch,
+            segmentText = chunkText
+        )
+        return Triple(sid, effRate, Pair(effPitch, roleLabel))
+    }
+
+    private fun stopSherpaPlayback() {
+        sherpaPlayJob?.cancel()
+        sherpaPlayJob = null
+        val track = activeAudioTrack
+        activeAudioTrack = null
+        if (track != null) {
+            try {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.pause()
+                    track.flush()
+                }
+                track.stop()
+                track.release()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun startSpeakingSherpa(fullText: String, chunks: List<IndexedSpeakChunk>) {
+        stopSherpaPlayback()
+        tts?.stop()
+
+        val mySession = ++ttsSessionId
+        ttsCharOffset = chunks.first().startOffset
+        isSpeaking = true
+        ttsPaused = false
+        updateSpeakButton()
+
+        sherpaPlayJob = uiScope.launch(Dispatchers.Default) {
+            try {
+                val outRate = sherpaEngine.sampleRate
+                val minBuf = AudioTrack.getMinBufferSize(
+                    outRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(4096)
+
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(outRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+
+                activeAudioTrack = track
+                track.play()
+
+                // Prefetch first chunk immediately, then overlap next chunk generation with playback
+                fun launchChunkGen(index: Int) = async(Dispatchers.Default) {
+                    val ch = chunks[index]
+                    val prev = if (index > 0) chunks[index - 1].text else {
+                        fullText.substring((ch.startOffset - 40).coerceAtLeast(0), ch.startOffset)
+                    }
+                    val (sid, effRate, pitchAndRole) = resolveSherpaParams(ch.text, prev)
+                    val audio = sherpaEngine.generate(ch.text, sid, effRate)
+                    Triple(audio, pitchAndRole.first, pitchAndRole.second)
+                }
+
+                var currentDeferred = launchChunkGen(0)
+
+                for (idx in chunks.indices) {
+                    if (!isActive || mySession != ttsSessionId) break
+                    val chunk = chunks[idx]
+
+                    withContext(Dispatchers.Main) {
+                        if (mySession == ttsSessionId) {
+                            val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
+                                .toInt().coerceIn(0, 100)
+                            setStatus("神经网络正在合成并朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字）…")
+                        }
+                    }
+
+                    val (generated, effPitch, roleLabel) = currentDeferred.await()
+                    if (!isActive || mySession != ttsSessionId) break
+
+                    // Start synthesizing next chunk while playing current chunk for gapless reading!
+                    val nextDeferred = if (idx + 1 < chunks.size) launchChunkGen(idx + 1) else null
+
+                    withContext(Dispatchers.Main) {
+                        if (mySession == ttsSessionId) {
+                            val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
+                                .toInt().coerceIn(0, 100)
+                            val roleTag = if (isMultiRoleActive()) " · $roleLabel" else ""
+                            setStatus("正在朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字$roleTag）")
+                        }
+                    }
+
+                    if (abs(effPitch - 1.0f) > 0.01f) {
+                        try {
+                            track.playbackParams = track.playbackParams.setPitch(effPitch.coerceIn(0.5f, 1.8f))
+                        } catch (_: Exception) {}
+                    }
+
+                    val samples = generated.samples
+                    val totalSamples = samples.size
+                    val pcm = ShortArray(totalSamples)
+                    for (i in 0 until totalSamples) {
+                        pcm[i] = (samples[i].coerceIn(-1.0f, 1.0f) * 32767.0f).toInt().toShort()
+                    }
+
+                    // Calibrate chars/sec for accurate ±5s / ±15s seek
+                    val chunkDurSec = totalSamples.toFloat() / generated.sampleRate.coerceAtLeast(8000)
+                    val spokenChars = chunk.text.trim().length
+                    if (spokenChars >= 10 && chunkDurSec >= 0.8f) {
+                        val obsBase = (spokenChars / chunkDurSec) / speechRate.coerceAtLeast(0.5f)
+                        if (obsBase in 2.0f..10.0f) {
+                            ttsBaseCharsPerSec = ttsBaseCharsPerSec * 0.6f + obsBase * 0.4f
+                        }
+                    }
+
+                    val step = 2048
+                    var offset = 0
+                    while (offset < totalSamples && isActive && mySession == ttsSessionId) {
+                        val count = minOf(step, totalSamples - offset)
+                        track.write(pcm, offset, count)
+                        offset += count
+                        val frac = offset.toFloat() / totalSamples.coerceAtLeast(1)
+                        ttsCharOffset = (chunk.startOffset + (chunk.text.length * frac).toInt())
+                            .coerceIn(chunk.startOffset, chunk.endOffset)
+                    }
+
+                    if (isActive && mySession == ttsSessionId) {
+                        ttsCharOffset = chunk.endOffset
+                    }
+                    if (nextDeferred != null) {
+                        currentDeferred = nextDeferred
+                    }
+                }
+
+                if (isActive && mySession == ttsSessionId) {
+                    withContext(Dispatchers.Main) {
+                        if (mySession == ttsSessionId) {
+                            isSpeaking = false
+                            ttsPaused = false
+                            ttsCharOffset = 0
+                            updateSpeakButton()
+                            setStatus("朗读完成")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (mySession == ttsSessionId) {
+                    withContext(Dispatchers.Main) {
+                        isSpeaking = false
+                        ttsPaused = ttsCharOffset in 1 until fullText.length
+                        updateSpeakButton()
+                        setStatus("神经网络朗读中断：${e.message}")
+                    }
+                }
+            } finally {
+                val track = activeAudioTrack
+                if (track != null && mySession == ttsSessionId) {
+                    activeAudioTrack = null
+                    try {
+                        track.stop()
+                        track.release()
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun startSpeakingAndroidTts(
+        engine: TextToSpeech,
+        fullText: String,
+        chunks: List<IndexedSpeakChunk>
+    ) {
+        stopSherpaPlayback()
         ttsCharOffset = chunks.first().startOffset
         val mySession = ++ttsSessionId
         engine.stop()
@@ -1138,7 +1445,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             val resolved = VoiceProfileManager.resolveParamsForSegment(
                 tts = engine,
-                preset = selectedPreset,
+                preset = selectedAndroidPreset,
                 emotion = selectedEmotion,
                 emotionIntensity = emotionIntensity,
                 userRate = speechRate,
@@ -1147,11 +1454,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 previousContext = prevText
             )
 
-            engine.language = resolved.locale
-            if (resolved.voice != null) {
-                try {
-                    engine.voice = resolved.voice
-                } catch (_: Exception) {}
+            if (!selectedAndroidPreset.isPassthrough) {
+                engine.language = resolved.locale
+                if (resolved.voice != null) {
+                    try {
+                        engine.voice = resolved.voice
+                    } catch (_: Exception) {}
+                }
             }
             engine.setSpeechRate(resolved.rate)
             engine.setPitch(resolved.pitch)
@@ -1168,7 +1477,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         if (mySession != ttsSessionId) return@runOnUiThread
                         val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
                             .toInt().coerceIn(0, 100)
-                        val roleTag = if (selectedPreset.isMultiRole) " · ${resolved.roleLabel}" else ""
+                        val roleTag = if (selectedAndroidPreset.isMultiRole) " · ${resolved.roleLabel}" else ""
                         setStatus("正在朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字$roleTag）…")
                     }
                 }
@@ -1203,7 +1512,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         isSpeaking = false
                         ttsPaused = ttsCharOffset in 1 until fullText.length
                         updateSpeakButton()
-                        setStatus("朗读中断，请检查系统语音引擎")
+                        setStatus("朗读中断，请检查所选语音引擎")
                     }
                 }
 
@@ -1214,7 +1523,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         isSpeaking = false
                         ttsPaused = ttsCharOffset in 1 until fullText.length
                         updateSpeakButton()
-                        setStatus("朗读中断 (code=$errorCode)，请检查系统语音引擎")
+                        setStatus("朗读中断 (code=$errorCode)，请检查所选语音引擎")
                     }
                 }
             })
@@ -1232,6 +1541,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val fullLen = etContent.text.length
         ttsCharOffset = getCurrentTtsOffset(fullLen)
         ttsSessionId++
+        stopSherpaPlayback()
         tts?.stop()
         isSpeaking = false
         ttsPaused = ttsCharOffset in 1 until fullLen
@@ -1245,6 +1555,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun resetSpeakingPosition() {
         ttsSessionId++
+        stopSherpaPlayback()
         tts?.stop()
         isSpeaking = false
         ttsPaused = false
@@ -1389,8 +1700,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun buildChunkConfigurator(): (TextToSpeech, String, String) -> Unit {
-        val presetSnap = selectedPreset
+    private fun buildAndroidChunkConfigurator(): (TextToSpeech, String, String) -> Unit {
+        val presetSnap = selectedAndroidPreset
         val emotionSnap = selectedEmotion
         val intensitySnap = emotionIntensity
         val rateSnap = speechRate
@@ -1406,19 +1717,43 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 segmentText = chunk,
                 previousContext = prevChunk
             )
-            engine.language = resolved.locale
-            if (resolved.voice != null) {
-                try {
-                    engine.voice = resolved.voice
-                } catch (_: Exception) {}
+            if (!presetSnap.isPassthrough) {
+                engine.language = resolved.locale
+                if (resolved.voice != null) {
+                    try {
+                        engine.voice = resolved.voice
+                    } catch (_: Exception) {}
+                }
             }
             engine.setSpeechRate(resolved.rate)
             engine.setPitch(resolved.pitch)
         }
     }
 
+    private fun buildSherpaChunkResolver(): (String, String) -> Pair<Int, Float> {
+        val spkSnap = selectedSherpaSpeaker
+        val emotionSnap = selectedEmotion
+        val intensitySnap = emotionIntensity
+        val rateSnap = speechRate
+        val pitchSnap = speechPitch
+        return { chunk, prevChunk ->
+            val sid = if (spkSnap?.isMultiRole == true) {
+                sherpaEngine.resolveMultiRoleSid(chunk, prevChunk).first
+            } else {
+                spkSnap?.sid ?: 0
+            }
+            val (effRate, _) = VoiceProfileManager.computeEmotionProsody(
+                emotion = emotionSnap,
+                emotionIntensity = intensitySnap,
+                userRate = rateSnap,
+                userPitch = pitchSnap,
+                segmentText = chunk
+            )
+            Pair(sid, effRate)
+        }
+    }
+
     private fun saveWavFile(uri: Uri) {
-        val engine = tts ?: return
         val text = etContent.text.toString().trim()
         val targetRate = selectedWavSampleRate
 
@@ -1434,18 +1769,35 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         uiScope.launch {
             try {
-                TtsAudioExporter.exportToWav(
-                    context = this@MainActivity,
-                    tts = engine,
-                    text = text,
-                    outputUri = uri,
-                    targetSampleRate = targetRate,
-                    configureChunk = buildChunkConfigurator()
-                ) { cur, total ->
-                    val pct = ((cur * 100f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
-                    progressWavExport.progress = pct
-                    tvWavPercent.text = "WAV 导出 $pct% ($cur/$total)"
-                    setStatus("正在合成 WAV（$rateLabel · $pct%，第 $cur/$total 段）…")
+                if (usingSherpaBuiltin && sherpaEngine.isReady) {
+                    TtsAudioExporter.exportSherpaToWav(
+                        context = this@MainActivity,
+                        sherpa = sherpaEngine,
+                        text = text,
+                        outputUri = uri,
+                        targetSampleRate = targetRate,
+                        resolveChunk = buildSherpaChunkResolver()
+                    ) { cur, total ->
+                        val pct = ((cur * 100f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                        progressWavExport.progress = pct
+                        tvWavPercent.text = "WAV 导出 $pct% ($cur/$total)"
+                        setStatus("神经网络正在合成 WAV（$rateLabel · $pct%，第 $cur/$total 段）…")
+                    }
+                } else {
+                    val engine = tts ?: throw IllegalStateException("本地语音引擎尚未就绪")
+                    TtsAudioExporter.exportToWav(
+                        context = this@MainActivity,
+                        tts = engine,
+                        text = text,
+                        outputUri = uri,
+                        targetSampleRate = targetRate,
+                        configureChunk = buildAndroidChunkConfigurator()
+                    ) { cur, total ->
+                        val pct = ((cur * 100f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                        progressWavExport.progress = pct
+                        tvWavPercent.text = "WAV 导出 $pct% ($cur/$total)"
+                        setStatus("正在合成 WAV（$rateLabel · $pct%，第 $cur/$total 段）…")
+                    }
                 }
                 progressWavExport.progress = 100
                 tvWavPercent.text = "WAV 导出 100% ($rateLabel)"
@@ -1462,7 +1814,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun saveM4aFile(uri: Uri) {
-        val engine = tts ?: return
         val text = etContent.text.toString().trim()
         val sampleRate = selectedSampleRate
         val bitrateKbps = selectedBitrateKbps
@@ -1478,23 +1829,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         uiScope.launch {
             try {
-                TtsAudioExporter.exportToM4a(
-                    context = this@MainActivity,
-                    tts = engine,
-                    text = text,
-                    outputUri = uri,
-                    targetSampleRate = sampleRate,
-                    bitrateKbps = bitrateKbps,
-                    configureChunk = buildChunkConfigurator()
-                ) { cur, total, phase ->
-                    val pct = if (phase.startsWith("编码")) {
-                        95
-                    } else {
-                        ((cur * 90f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 90)
+                if (usingSherpaBuiltin && sherpaEngine.isReady) {
+                    TtsAudioExporter.exportSherpaToM4a(
+                        context = this@MainActivity,
+                        sherpa = sherpaEngine,
+                        text = text,
+                        outputUri = uri,
+                        targetSampleRate = sampleRate,
+                        bitrateKbps = bitrateKbps,
+                        resolveChunk = buildSherpaChunkResolver()
+                    ) { cur, total, phase ->
+                        val pct = if (phase.startsWith("编码")) {
+                            95
+                        } else {
+                            ((cur * 90f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 90)
+                        }
+                        progressWavExport.progress = pct
+                        tvWavPercent.text = "M4A $phase $pct% ($cur/$total)"
+                        setStatus("神经网络正在导出 M4A（${sampleRate}Hz · ${bitrateKbps}kbps · $pct%）…")
                     }
-                    progressWavExport.progress = pct
-                    tvWavPercent.text = "M4A $phase $pct% ($cur/$total)"
-                    setStatus("正在导出 M4A（${sampleRate}Hz · ${bitrateKbps}kbps · $pct%）…")
+                } else {
+                    val engine = tts ?: throw IllegalStateException("本地语音引擎尚未就绪")
+                    TtsAudioExporter.exportToM4a(
+                        context = this@MainActivity,
+                        tts = engine,
+                        text = text,
+                        outputUri = uri,
+                        targetSampleRate = sampleRate,
+                        bitrateKbps = bitrateKbps,
+                        configureChunk = buildAndroidChunkConfigurator()
+                    ) { cur, total, phase ->
+                        val pct = if (phase.startsWith("编码")) {
+                            95
+                        } else {
+                            ((cur * 90f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 90)
+                        }
+                        progressWavExport.progress = pct
+                        tvWavPercent.text = "M4A $phase $pct% ($cur/$total)"
+                        setStatus("正在导出 M4A（${sampleRate}Hz · ${bitrateKbps}kbps · $pct%）…")
+                    }
                 }
                 progressWavExport.progress = 100
                 tvWavPercent.text = "M4A 导出 100% (${sampleRate}Hz · ${bitrateKbps}kbps)"
@@ -1797,6 +2170,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onDestroy()
         mainHandler.removeCallbacks(wavTimerRunnable)
         mainHandler.removeCallbacks(hideFastScrollRunnable)
+        stopSherpaPlayback()
+        sherpaEngine.release()
         stopVoiceDictation()
         stopFileRecognition()
         speechRecognizer?.destroy()
