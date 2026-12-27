@@ -391,17 +391,29 @@ object TtsAudioExporter {
             outHeader.put("data".toByteArray(Charsets.US_ASCII))
             outHeader.putInt(outDataSize)
 
+            // 4-point Catmull-Rom cubic interpolation for hi-fi 44.1kHz / 48kHz upsampling
             val outBuf = ByteBuffer.allocate(outDataSize).order(ByteOrder.LITTLE_ENDIAN)
             for (i in 0 until outFrames) {
                 val srcPos = i * ratio
-                val i0 = srcPos.toInt().coerceIn(0, frames - 1)
-                val i1 = minOf(i0 + 1, frames - 1)
-                val frac = srcPos - i0
+                val i1 = srcPos.toInt().coerceIn(0, frames - 1)
+                val i0 = maxOf(0, i1 - 1)
+                val i2 = minOf(frames - 1, i1 + 1)
+                val i3 = minOf(frames - 1, i1 + 2)
+                val t = srcPos - i1
+                val t2 = t * t
+                val t3 = t2 * t
                 for (c in 0 until ch) {
-                    val s0 = srcBuf.get(i0 * ch + c).toDouble()
-                    val s1 = srcBuf.get(i1 * ch + c).toDouble()
-                    val v = (s0 * (1.0 - frac) + s1 * frac)
-                        .toInt()
+                    val p0 = srcBuf.get(i0 * ch + c).toDouble()
+                    val p1 = srcBuf.get(i1 * ch + c).toDouble()
+                    val p2 = srcBuf.get(i2 * ch + c).toDouble()
+                    val p3 = srcBuf.get(i3 * ch + c).toDouble()
+                    val interp = 0.5 * (
+                        (2.0 * p1) +
+                        (-p0 + p2) * t +
+                        (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+                        (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+                    )
+                    val v = interp.toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                         .toShort()
                     outBuf.putShort(v)

@@ -6,29 +6,37 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Bright warm sunrise amber-to-coral gradient -->
+    <!-- Deep Midnight Sapphire to Royal Indigo gradient -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endColor="#FF5858"
+                android:endColor="#312E81"
                 android:endX="108"
                 android:endY="108"
-                android:startColor="#FFA751"
+                android:startColor="#0F172A"
                 android:startX="0"
                 android:startY="0"
                 android:type="linear" />
         </aapt:attr>
     </path>
 
-    <!-- Soft luminous highlight circle on upper-left -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillAlpha="0.16"
-        android:pathData="M34,8 A34,34 0 1,0 34,76 A34,34 0 1,0 34,8 Z" />
+    <!-- Soft ambient cyan-violet glow centered behind the icon -->
+    <path android:pathData="M54,14 A40,40 0 1,0 54,94 A40,40 0 1,0 54,14 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="50"
+                android:endColor="#0038BDF8"
+                android:gradientRadius="42"
+                android:startColor="#6638BDF8"
+                android:type="radial" />
+        </aapt:attr>
+    </path>
 
-    <!-- Subtle warm depth curve at bottom -->
+    <!-- Subtle geometric orbital ring -->
     <path
-        android:fillColor="#D9383A"
-        android:fillAlpha="0.16"
-        android:pathData="M0,80 Q54,66 108,82 L108,108 L0,108 Z" />
+        android:strokeColor="#818CF8"
+        android:strokeAlpha="0.24"
+        android:strokeWidth="1.2"
+        android:pathData="M54,22 A32,32 0 1,0 54,86 A32,32 0 1,0 54,22 Z" />
 </vector>

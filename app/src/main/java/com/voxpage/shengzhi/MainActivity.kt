@@ -139,9 +139,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     // Built-in Sherpa-ONNX Neural TTS engine
     private lateinit var sherpaEngine: SherpaTtsEngine
+    private var bundledModels: List<SherpaModelManifest> = emptyList()
     private var hasBundledSherpa = false
     private var usingSherpaBuiltin = false
-    private var sherpaLabel = "内置神经网络真人语音 (纯离线)"
+    private var activeSherpaModelId: String? = null
     private var selectedSherpaSpeaker: SherpaSpeakerOption? = null
     private var sherpaPlayJob: Job? = null
     @Volatile
@@ -286,9 +287,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         PdfHelper.init(this)
         sherpaEngine = SherpaTtsEngine(this)
-        hasBundledSherpa = sherpaEngine.isBundledModelPresent()
+        bundledModels = sherpaEngine.discoverBundledModels()
+        hasBundledSherpa = bundledModels.isNotEmpty()
         usingSherpaBuiltin = hasBundledSherpa
-        selectedEnginePackage = if (hasBundledSherpa) VoiceProfileManager.ENGINE_SHERPA_BUILTIN else null
+        activeSherpaModelId = bundledModels.firstOrNull()?.modelId
+        selectedEnginePackage = activeSherpaModelId?.let { "${VoiceProfileManager.ENGINE_SHERPA_PREFIX}$it" }
 
         bindViews()
         setupVersionBadge()
@@ -301,31 +304,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         // Initialize Android TTS (also discovers installed MultiTTS/system engines)
         initAndroidTts(null)
 
-        // Initialize bundled Sherpa-ONNX neural model asynchronously
-        if (hasBundledSherpa) {
-            setBusy(true, "正在准备内置神经网络真人语音模型…")
-            uiScope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    sherpaEngine.initialize { progressMsg ->
-                        runOnUiThread { setStatus(progressMsg) }
-                    }
-                }
-                res.onSuccess { manifest ->
-                    sherpaLabel = manifest.displayName
-                    refreshEngineSpinner()
-                    if (usingSherpaBuiltin) {
-                        populateSherpaVoiceSpinner()
-                    }
-                    setBusy(false, "就绪 · ${manifest.displayName}（共 ${sherpaEngine.numSpeakers} 个真人音色）· 点正文即可播放")
-                }.onFailure { err ->
-                    hasBundledSherpa = false
-                    usingSherpaBuiltin = false
-                    selectedEnginePackage = null
-                    refreshEngineSpinner()
-                    populateAndroidVoiceSpinner()
-                    setBusy(false, "内置神经网络加载失败（${err.message}），已切回本机 TTS 引擎")
-                }
-            }
+        // Load primary bundled neural model asynchronously & pre-warm for instant playback
+        if (hasBundledSherpa && activeSherpaModelId != null) {
+            loadBundledSherpaModel(activeSherpaModelId!!)
         }
     }
 
@@ -494,9 +475,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.10"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.11"
         } catch (_: Exception) {
-            "1.0.10"
+            "1.0.11"
         }
         tvVersion.text = "v$ver"
     }
@@ -974,11 +955,35 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     // ==================== Engine & Voice Spinners ====================
 
+    private fun loadBundledSherpaModel(modelId: String) {
+        setBusy(true, "正在加载顶级离线神经网络语音模型…")
+        uiScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                sherpaEngine.loadModel(modelId) { progressMsg ->
+                    runOnUiThread { setStatus(progressMsg) }
+                }
+            }
+            res.onSuccess { manifest ->
+                activeSherpaModelId = manifest.modelId
+                usingSherpaBuiltin = true
+                selectedEnginePackage = "${VoiceProfileManager.ENGINE_SHERPA_PREFIX}${manifest.modelId}"
+                refreshEngineSpinner()
+                populateSherpaVoiceSpinner()
+                setBusy(false, "就绪 · ${manifest.displayName}（${sherpaEngine.numSpeakers} 音色 · ${sherpaEngine.sampleRate}Hz）")
+            }.onFailure { err ->
+                usingSherpaBuiltin = false
+                selectedEnginePackage = null
+                refreshEngineSpinner()
+                populateAndroidVoiceSpinner()
+                setBusy(false, "内置神经网络加载失败（${err.message}），已切回本机 TTS 引擎")
+            }
+        }
+    }
+
     private fun refreshEngineSpinner() {
         engineChoices = VoiceProfileManager.discoverEngineChoices(
             tts = tts,
-            hasBundledSherpa = hasBundledSherpa,
-            sherpaLabel = sherpaLabel
+            bundledModels = bundledModels
         )
         suppressEngineSelect = true
         val adapter = ArrayAdapter(
@@ -989,7 +994,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerEngine.adapter = adapter
 
-        val targetPkg = if (usingSherpaBuiltin) VoiceProfileManager.ENGINE_SHERPA_BUILTIN else selectedEnginePackage
+        val targetPkg = if (usingSherpaBuiltin && activeSherpaModelId != null) {
+            "${VoiceProfileManager.ENGINE_SHERPA_PREFIX}$activeSherpaModelId"
+        } else {
+            selectedEnginePackage
+        }
         val idx = engineChoices.indexOfFirst { it.second == targetPkg }.coerceAtLeast(0)
         spinnerEngine.setSelection(idx)
         spinnerEngine.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1000,13 +1009,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
                 val chosenPkg = engineChoices[pos].second
                 val chosenLabel = engineChoices[pos].first
-                if (chosenPkg == VoiceProfileManager.ENGINE_SHERPA_BUILTIN) {
-                    if (!usingSherpaBuiltin) {
+                if (chosenPkg != null && chosenPkg.startsWith(VoiceProfileManager.ENGINE_SHERPA_PREFIX)) {
+                    val targetModelId = chosenPkg.removePrefix(VoiceProfileManager.ENGINE_SHERPA_PREFIX)
+                    if (!usingSherpaBuiltin || activeSherpaModelId != targetModelId || !sherpaEngine.isReady) {
                         if (isSpeaking) pauseSpeaking()
                         usingSherpaBuiltin = true
-                        selectedEnginePackage = VoiceProfileManager.ENGINE_SHERPA_BUILTIN
-                        populateSherpaVoiceSpinner()
-                        setStatus("已切换到 $chosenLabel（${sherpaEngine.numSpeakers} 个真人音色）")
+                        activeSherpaModelId = targetModelId
+                        selectedEnginePackage = chosenPkg
+                        loadBundledSherpaModel(targetModelId)
                     }
                 } else {
                     val wasSherpa = usingSherpaBuiltin
@@ -1112,8 +1122,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun buildIndexedSpeakChunks(
         fullText: String,
         fromOffset: Int,
-        maxChunkLen: Int = 65,
-        firstChunkMaxLen: Int = 22
+        maxChunkLen: Int = 52,
+        firstChunkMaxLen: Int = 14
     ): List<IndexedSpeakChunk> {
         val len = fullText.length
         val chunks = mutableListOf<IndexedSpeakChunk>()
@@ -1252,7 +1262,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             selectedAndroidPreset.displayName
         }
         setStatus("正在试听「$voiceName」· $selectedSampleRate Hz / $selectedBitrateKbps kbps")
-        val chunks = listOf(IndexedSpeakChunk(0, sample.length, sample))
+        val chunks = buildIndexedSpeakChunks(sample, 0, maxChunkLen = 36, firstChunkMaxLen = 14)
         if (usingSherpaBuiltin) {
             startSpeakingSherpa(sample, chunks)
         } else {
@@ -1311,7 +1321,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             emotionIntensity = emotionIntensity,
             userRate = speechRate,
             userPitch = speechPitch,
-            segmentText = chunkText
+            segmentText = chunkText,
+            preserveNeuralTones = true
         )
         return Triple(sid, effRate, Pair(effPitch, roleLabel))
     }
@@ -1872,7 +1883,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 emotionIntensity = intensitySnap,
                 userRate = rateSnap,
                 userPitch = pitchSnap,
-                segmentText = chunk
+                segmentText = chunk,
+                preserveNeuralTones = true
             )
             Pair(sid, effRate)
         }

@@ -1,67 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Subtle soft drop shadow under the emblem (all inside 66dp safe circle) -->
+    <!-- Frosted translucent badge disc (centered inside adaptive safe zone) -->
     <path
-        android:fillColor="#B91C1C"
-        android:fillAlpha="0.22"
-        android:pathData="M37,55 C44,53 50,55 54,58 C58,55 64,53 71,55 C72.7,55.5 74,57 74,58.8 L74,74.5 C74,76.3 72.4,77.6 70.6,77.2 C64.5,75.8 58.6,76.8 54,79.8 C49.4,76.8 43.5,75.8 37.4,77.2 C35.6,77.6 34,76.3 34,74.5 L34,58.8 C34,57 35.3,55.5 37,55 Z" />
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.11"
+        android:pathData="M54,25 A29,29 0 1,0 54,83 A29,29 0 1,0 54,25 Z" />
 
-    <!-- Sleek minimalist headphone arch framing the book -->
+    <!-- Sleek 5-bar hi-fi acoustic wave (symmetric, crisp, luminous sky-cyan to pure white) -->
+    <!-- Bar 1 (far left) -->
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M34.5,45.5 C36.2,45.5 37.5,46.8 37.5,48.5 L37.5,56.5 C37.5,58.2 36.2,59.5 34.5,59.5 C32.8,59.5 31.5,58.2 31.5,56.5 L31.5,48.5 C31.5,46.8 32.8,45.5 34.5,45.5 Z" />
+    <!-- Bar 2 (mid left) -->
+    <path
+        android:fillColor="#BAE6FD"
+        android:pathData="M44.2,37 C46,37 47.4,38.4 47.4,40.2 L47.4,61.8 C47.4,63.6 46,65 44.2,65 C42.4,65 41,63.6 41,61.8 L41,40.2 C41,38.4 42.4,37 44.2,37 Z" />
+    <!-- Bar 3 (tall center focal bar) -->
+    <path android:pathData="M54,31 C56,31 57.6,32.6 57.6,34.6 L57.6,65.4 C57.6,67.4 56,69 54,69 C52,69 50.4,67.4 50.4,65.4 L50.4,34.6 C50.4,32.6 52,31 54,31 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endColor="#38BDF8"
+                android:endX="54"
+                android:endY="69"
+                android:startColor="#FFFFFF"
+                android:startX="54"
+                android:startY="31"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <!-- Bar 4 (mid right) -->
+    <path
+        android:fillColor="#BAE6FD"
+        android:pathData="M63.8,37 C65.6,37 67,38.4 67,40.2 L67,61.8 C67,63.6 65.6,65 63.8,65 C62,65 60.6,63.6 60.6,61.8 L60.6,40.2 C60.6,38.4 62,37 63.8,37 Z" />
+    <!-- Bar 5 (far right) -->
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M73.5,45.5 C75.2,45.5 76.5,46.8 76.5,48.5 L76.5,56.5 C76.5,58.2 75.2,59.5 73.5,59.5 C71.8,59.5 70.5,58.2 70.5,56.5 L70.5,48.5 C70.5,46.8 71.8,45.5 73.5,45.5 Z" />
+
+    <!-- Minimalist open-page golden-white ribbon arc cradling the waveform underneath -->
+    <path
+        android:strokeColor="#FDE68A"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M31,69.5 Q42.5,66 54,74 Q65.5,66 77,69.5" />
     <path
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="4.6"
+        android:strokeAlpha="0.55"
+        android:strokeWidth="1.6"
         android:strokeLineCap="round"
-        android:pathData="M29.5,56 C29.5,39.5 40.2,29 54,29 C67.8,29 78.5,39.5 78.5,56" />
-
-    <!-- Left headphone earcup capsule -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M28.5,51.5 C31.3,51.5 33.5,53.7 33.5,56.5 L33.5,64.5 C33.5,67.3 31.3,69.5 28.5,69.5 C25.7,69.5 23.5,67.3 23.5,64.5 L23.5,56.5 C23.5,53.7 25.7,51.5 28.5,51.5 Z" />
-    <!-- Left earcup inner cushion accent -->
-    <path
-        android:fillColor="#FFE4D6"
-        android:pathData="M31.5,54.5 L33.5,54.5 C34.6,54.5 35.5,55.4 35.5,56.5 L35.5,64.5 C35.5,65.6 34.6,66.5 33.5,66.5 L31.5,66.5 Z" />
-
-    <!-- Right headphone earcup capsule -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M79.5,51.5 C82.3,51.5 84.5,53.7 84.5,56.5 L84.5,64.5 C84.5,67.3 82.3,69.5 79.5,69.5 C76.7,69.5 74.5,67.3 74.5,64.5 L74.5,56.5 C74.5,53.7 76.7,51.5 79.5,51.5 Z" />
-    <!-- Right earcup inner cushion accent -->
-    <path
-        android:fillColor="#FFE4D6"
-        android:pathData="M74.5,54.5 L76.5,54.5 L76.5,66.5 L74.5,66.5 C73.4,66.5 72.5,65.6 72.5,64.5 L72.5,56.5 C72.5,55.4 73.4,54.5 74.5,54.5 Z" />
-
-    <!-- Crisp open book - Left page (pure white) -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M39,51.5 C44.5,50 49.8,51.6 53.6,54.8 L53.6,76.8 C49.5,73.8 44.3,72.8 39,74.2 C37.3,74.6 36,73.3 36,71.6 L36,54.8 C36,53.2 37.3,52 39,51.5 Z" />
-
-    <!-- Crisp open book - Right page (soft warm ivory for subtle 3D fold) -->
-    <path
-        android:fillColor="#FFF4EC"
-        android:pathData="M69,51.5 C63.5,50 58.2,51.6 54.4,54.8 L54.4,76.8 C58.5,73.8 63.7,72.8 69,74.2 C70.7,74.6 72,73.3 72,71.6 L72,54.8 C72,53.2 70.7,52 69,51.5 Z" />
-
-    <!-- Centered vibrant audio wave bars rising cleanly from the book -->
-    <path
-        android:fillColor="#FF6B57"
-        android:pathData="M45.5,58.5 C46.8,58.5 47.8,59.5 47.8,60.8 L47.8,66.2 C47.8,67.5 46.8,68.5 45.5,68.5 C44.2,68.5 43.2,67.5 43.2,66.2 L43.2,60.8 C43.2,59.5 44.2,58.5 45.5,58.5 Z" />
-    <path
-        android:fillColor="#FF5858"
-        android:pathData="M54,54 C55.4,54 56.5,55.1 56.5,56.5 L56.5,70.5 C56.5,71.9 55.4,73 54,73 C52.6,73 51.5,71.9 51.5,70.5 L51.5,56.5 C51.5,55.1 52.6,54 54,54 Z" />
-    <path
-        android:fillColor="#FF6B57"
-        android:pathData="M62.5,58.5 C63.8,58.5 64.8,59.5 64.8,60.8 L64.8,66.2 C64.8,67.5 63.8,68.5 62.5,68.5 C61.2,68.5 60.2,67.5 60.2,66.2 L60.2,60.8 C60.2,59.5 61.2,58.5 62.5,58.5 Z" />
-
-    <!-- Gentle floating sound wave arc above the open book -->
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeAlpha="0.9"
-        android:strokeWidth="2.6"
-        android:strokeLineCap="round"
-        android:pathData="M44.5,43.5 Q54,37.5 63.5,43.5" />
+        android:pathData="M35.5,75 Q44.5,72.5 54,78.5 Q63.5,72.5 72.5,75" />
 </vector>

@@ -5,6 +5,10 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -29,7 +33,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Download & bundle Sherpa-ONNX AAR + Open-Source Neural TTS Model
+      - name: Download & bundle Sherpa-ONNX AAR + Dual Top-Tier FP32 Neural TTS Models
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -75,10 +79,11 @@ jobs:
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
           听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 更换全新暖色现代耳机+书本图标；升级 24kHz Kokoro v1.1-zh 情感播音多音色模型；修复短词/两字误读与断词问题
-          - 支持真实男女多音色、多角色智能对话切换，并保留 MultiTTS / 系统本地引擎无篡改直通
-          - 支持点击 TXT 任意位置播放、下滑长方形快滑条、暂停原位置续播、±5秒/±15秒跳转
-          - 支持 44100/48000 Hz 采样率、128/192/256/320 kbps 比特率离线导出 WAV / M4A 及进度条百分比耗时
+          - 全新深蓝星辉声波现代图标
+          - 顶级全精度离线双引擎配置：默认 Matcha+Vocos 22kHz 极速精准播音 + 全精度 Fanchen-C 187 音色多角色中文配音（淘汰 INT8 量化模型）
+          - 启动预热 + 首句 14 字极速切分 + 试听缓存，大幅消除点击播放等待时间
+          - 修复声调错读：禁用神经网络自动变调失真 + 运行时词库生僻古字同音同调校准
+          - 新增广播级人声母带后处理（均衡润色/响度归一/防破音）与 4 点三次样条高清重采样
           - 固定包名与固定签名密钥，可直接覆盖安装旧版本
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then

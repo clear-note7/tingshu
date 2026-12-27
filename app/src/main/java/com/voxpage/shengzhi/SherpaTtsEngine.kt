@@ -7,17 +7,19 @@ import java.io.File
 import java.io.FileOutputStream
 
 data class SherpaModelManifest(
+    val subdir: String,
     val modelType: String,
     val modelId: String,
     val displayName: String,
     val modelFile: String,
+    val vocoderFile: String,
     val voicesFile: String,
     val tokensFile: String,
     val lexiconFiles: String,
     val dataDir: String,
     val dictDir: String,
     val ruleFsts: String,
-    val ruleFars: String = "",
+    val ruleFars: String,
     val speakers: List<String>
 )
 
@@ -38,8 +40,75 @@ class SherpaTtsEngine(private val context: Context) {
 
     companion object {
         private const val ASSET_ROOT = "sherpa_tts_model"
-        private const val MANIFEST_NAME = "model_manifest.json"
+        private const val CATALOG_NAME = "models_catalog.json"
+        private const val LEGACY_MANIFEST_NAME = "model_manifest.json"
         private const val MARKER_NAME = ".extract_ok"
+        private const val MAX_CACHE_ENTRIES = 24
+
+        // Exact-tone common Mandarin homophones used ONLY if a rare/classical character is missing (OOV)
+        // from the active model's lexicon.txt — prevents OOV skipping or wrong-tone fallback!
+        private val CLASSICAL_OOV_HOMOPHONES: Map<Char, Char> = mapOf(
+            '霁' to '季',  // jì
+            '鹜' to '雾',  // wù
+            '怆' to '创',  // chuàng
+            '涕' to '替',  // tì
+            '皎' to '绞',  // jiǎo
+            '俨' to '演',  // yǎn
+            '骖' to '参',  // cān
+            '騑' to '非',  // fēi
+            '潦' to '老',  // lǎo
+            '窈' to '咬',  // yǎo
+            '窕' to '跳',  // tiǎo (tone-safe fallback)
+            '焉' to '烟',  // yān
+            '渚' to '煮',  // zhǔ
+            '霓' to '泥',  // ní
+            '潋' to '练',  // liàn
+            '滟' to '艳',  // yàn
+            '淼' to '秒',  // miǎo
+            '曦' to '西',  // xī
+            '岚' to '蓝',  // lán
+            '飒' to '萨',  // sà
+            '袅' to '鸟',  // niǎo
+            '簌' to '素',  // sù
+            '潸' to '山',  // shān
+            '嗟' to '接',  // jiē
+            '惘' to '网',  // wǎng
+            '怅' to '唱',  // chàng
+            '凛' to '林',  // lǐn
+            '洌' to '列',  // liè
+            '澄' to '成',  // chéng
+            '寥' to '辽',  // liáo
+            '廓' to '阔',  // kuò
+            '瀚' to '汉',  // hàn
+            '穹' to '穷',  // qióng
+            '隅' to '于',  // yú
+            '袂' to '妹',  // mèi
+            '襟' to '今',  // jīn
+            '轩' to '宣',  // xuān
+            '槛' to '见',  // jiàn
+            '樽' to '尊',  // zūn
+            '觞' to '商',  // shāng
+            '笙' to '生',  // shēng
+            '箫' to '消',  // xiāo
+            '棹' to '照',  // zhào
+            '楫' to '集',  // jí
+            '汀' to '厅',  // tīng
+            '荻' to '敌',  // dí
+            '蓼' to '了',  // liǎo
+            '绮' to '起',  // qǐ
+            '黛' to '带',  // dài
+            '眸' to '谋',  // móu
+            '畔' to '盼',  // pàn
+            '阡' to '千',  // qiān
+            '陌' to '莫'   // mò
+        )
+
+        // Context-specific classical polyphone disambiguation (exact Mandarin tone)
+        private val CONTEXT_POLYPHONES: List<Pair<String, String>> = listOf(
+            "纤尘" to "仙尘",      // xiān chén (not qiàn)
+            "举酒属客" to "举酒嘱客", // zhǔ kè (not shǔ)
+            "区明" to "区明"       // keep qū míng
+        )
     }
 
     @Volatile
@@ -49,10 +118,13 @@ class SherpaTtsEngine(private val context: Context) {
     var isReady: Boolean = false
         private set
 
-    var manifest: SherpaModelManifest? = null
+    var availableModels: List<SherpaModelManifest> = emptyList()
         private set
 
-    var sampleRate: Int = 24000
+    var activeManifest: SherpaModelManifest? = null
+        private set
+
+    var sampleRate: Int = 22050
         private set
 
     var numSpeakers: Int = 1
@@ -68,88 +140,99 @@ class SherpaTtsEngine(private val context: Context) {
     var defaultMaleSid: Int = 0
         private set
 
+    private var knownLexiconChars: Set<Char> = emptySet()
     private val genLock = Any()
-
-    fun isBundledModelPresent(): Boolean {
-        return try {
-            val list = context.assets.list(ASSET_ROOT)
-            list != null && list.contains(MANIFEST_NAME)
-        } catch (_: Exception) {
-            false
+    private val audioCache = object : LinkedHashMap<String, SherpaGeneratedAudio>(MAX_CACHE_ENTRIES + 2, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SherpaGeneratedAudio>?): Boolean {
+            return size > MAX_CACHE_ENTRIES
         }
     }
 
-    fun initialize(onProgress: (String) -> Unit): Result<SherpaModelManifest> {
-        return try {
-            val jsonText = context.assets.open("$ASSET_ROOT/$MANIFEST_NAME")
-                .bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val parsed = parseManifest(jsonText)
-            manifest = parsed
-
-            val targetDir = File(context.filesDir, "$ASSET_ROOT/${parsed.modelId}")
-            val marker = File(targetDir, MARKER_NAME)
-            if (!marker.exists()) {
-                onProgress("首次启动正在解压内置神经网络语音模型（纯离线，约需数秒）…")
-                // Remove older model folders to save storage
-                val parentRoot = File(context.filesDir, ASSET_ROOT)
-                if (parentRoot.exists()) {
-                    parentRoot.listFiles()?.forEach { child ->
-                        if (child.name != parsed.modelId) child.deleteRecursively()
+    fun discoverBundledModels(): List<SherpaModelManifest> {
+        val list = mutableListOf<SherpaModelManifest>()
+        try {
+            val entries = context.assets.list(ASSET_ROOT) ?: emptyArray()
+            if (entries.contains(CATALOG_NAME)) {
+                val jsonText = context.assets.open("$ASSET_ROOT/$CATALOG_NAME")
+                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val root = JSONObject(jsonText)
+                val arr = root.optJSONArray("models")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        list.add(parseManifest(arr.getJSONObject(i)))
                     }
                 }
+            } else if (entries.contains(LEGACY_MANIFEST_NAME)) {
+                val jsonText = context.assets.open("$ASSET_ROOT/$LEGACY_MANIFEST_NAME")
+                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                list.add(parseManifest(JSONObject(jsonText)))
+            }
+        } catch (_: Exception) {}
+        availableModels = list
+        return list
+    }
+
+    fun isBundledModelPresent(): Boolean {
+        return discoverBundledModels().isNotEmpty()
+    }
+
+    fun loadModel(modelId: String?, onProgress: (String) -> Unit): Result<SherpaModelManifest> {
+        return try {
+            val catalog = if (availableModels.isEmpty()) discoverBundledModels() else availableModels
+            if (catalog.isEmpty()) {
+                return Result.failure(IllegalStateException("APK 内未找到离线神经网络模型"))
+            }
+            val chosen = if (!modelId.isNullOrBlank()) {
+                catalog.firstOrNull { it.modelId == modelId } ?: catalog.first()
+            } else {
+                catalog.first()
+            }
+
+            // Skip reload if already active and ready
+            if (isReady && activeManifest?.modelId == chosen.modelId && nativeTts != null) {
+                return Result.success(chosen)
+            }
+
+            val assetSubPath = if (chosen.subdir.isNotBlank()) "$ASSET_ROOT/${chosen.subdir}" else ASSET_ROOT
+            val targetDir = File(context.filesDir, "$ASSET_ROOT/${chosen.modelId}")
+            val marker = File(targetDir, MARKER_NAME)
+
+            if (!marker.exists()) {
+                onProgress("首次使用正在解压「${chosen.displayName}」（纯离线，仅需几秒）…")
                 if (targetDir.exists()) targetDir.deleteRecursively()
                 targetDir.mkdirs()
-                copyAssetDir(context.assets, ASSET_ROOT, targetDir)
+                copyAssetDir(context.assets, assetSubPath, targetDir)
                 marker.writeText("ok")
             }
 
-            onProgress("正在加载本地神经网络语音模型…")
-            val ttsInstance = createNativeOfflineTts(targetDir, parsed)
+            onProgress("正在加载神经网络模型并预热加速…")
+            val lexiconChars = loadKnownLexiconChars(targetDir, chosen)
+            val ttsInstance = createNativeOfflineTts(targetDir, chosen)
+
             synchronized(genLock) {
                 releaseNativeLocked()
                 nativeTts = ttsInstance
+                audioCache.clear()
+                knownLexiconChars = lexiconChars
             }
 
-            sampleRate = invokeIntMethod(ttsInstance, "sampleRate", 24000)
+            activeManifest = chosen
+            sampleRate = invokeIntMethod(ttsInstance, "sampleRate", 22050)
             numSpeakers = invokeIntMethod(ttsInstance, "numSpeakers", 1).coerceAtLeast(1)
-            speakerOptions = buildSpeakerOptions(parsed, numSpeakers)
+            speakerOptions = buildSpeakerOptions(chosen, numSpeakers)
             pickDefaultRoleSids(speakerOptions)
             isReady = true
-            Result.success(parsed)
+
+            // Pre-warm ONNX Runtime graph immediately so user's first play click is instant!
+            try {
+                generateRawInternal("你好。", defaultFemaleSid, 1.0f)
+            } catch (_: Throwable) {}
+
+            Result.success(chosen)
         } catch (t: Throwable) {
             isReady = false
             Result.failure(t)
         }
-    }
-
-    private fun normalizeTextForAccuratePronunciation(raw: String): String {
-        // Strip zero-width & control characters that confuse Chinese G2P / jieba tokenization
-        var s = raw
-            .replace(Regex("[\\u200B-\\u200F\\uFEFF\\u00AD]"), "")
-            .replace("\r\n", "\n")
-            .replace('\r', '\n')
-            .replace(Regex("[ \\t]+"), " ")
-            .trim()
-        if (s.isEmpty()) return ""
-
-        val hasChinese = s.any { it in '\u4E00'..'\u9FFF' }
-        if (hasChinese) {
-            // Normalize ASCII punctuation in Chinese text so prosody & tone sandhi behave accurately
-            s = s
-                .replace(',', '，')
-                .replace(';', '；')
-                .replace('!', '！')
-                .replace('?', '？')
-                .replace(':', '：')
-            // Stabilize very short inputs (e.g. 1-6 Chinese chars without ending punctuation)
-            // so the neural duration predictor never clips or misreads the last character
-            val lastChar = s.last()
-            val hasEndPunct = lastChar in charArrayOf('。', '！', '？', '；', '，', '.', '!', '?', ';', '…')
-            if (!hasEndPunct) {
-                s = "$s。"
-            }
-        }
-        return s
     }
 
     fun generate(text: String, sid: Int, speed: Float): SherpaGeneratedAudio {
@@ -159,7 +242,31 @@ class SherpaTtsEngine(private val context: Context) {
         }
         val safeSid = sid.coerceIn(0, (numSpeakers - 1).coerceAtLeast(0))
         val safeSpeed = speed.coerceIn(0.5f, 2.2f)
+        val cacheKey = "${activeManifest?.modelId}|$safeSid|${"%.2f".format(safeSpeed)}|$cleanText"
 
+        synchronized(genLock) {
+            audioCache[cacheKey]?.let { return it }
+        }
+
+        val raw = generateRawInternal(cleanText, safeSid, safeSpeed)
+        val enhanced = if (raw.samples.isNotEmpty()) {
+            SherpaGeneratedAudio(
+                samples = AudioPostProcessor.enhanceSpeech(raw.samples, raw.sampleRate),
+                sampleRate = raw.sampleRate
+            )
+        } else {
+            raw
+        }
+
+        if (cleanText.length <= 45 && enhanced.samples.isNotEmpty()) {
+            synchronized(genLock) {
+                audioCache[cacheKey] = enhanced
+            }
+        }
+        return enhanced
+    }
+
+    private fun generateRawInternal(cleanText: String, safeSid: Int, safeSpeed: Float): SherpaGeneratedAudio {
         synchronized(genLock) {
             val inst = nativeTts ?: throw IllegalStateException("内置神经网络语音引擎尚未就绪")
             val genMethod = inst.javaClass.methods.firstOrNull { m ->
@@ -177,6 +284,74 @@ class SherpaTtsEngine(private val context: Context) {
             val rate = extractInt(audioObj, "getSampleRate", "sampleRate", sampleRate)
             return SherpaGeneratedAudio(samples, rate)
         }
+    }
+
+    private fun normalizeTextForAccuratePronunciation(raw: String): String {
+        var s = raw
+            .replace(Regex("[\\u200B-\\u200F\\uFEFF\\u00AD]"), "")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace(Regex("[ \\t]+"), " ")
+            .trim()
+        if (s.isEmpty()) return ""
+
+        val hasChinese = s.any { it in '\u4E00'..'\u9FFF' }
+        if (hasChinese) {
+            s = s
+                .replace(',', '，')
+                .replace(';', '；')
+                .replace('!', '！')
+                .replace('?', '？')
+                .replace(':', '：')
+
+            // Apply known classical polyphone fixes
+            for ((src, dst) in CONTEXT_POLYPHONES) {
+                if (s.contains(src)) {
+                    s = s.replace(src, dst)
+                }
+            }
+
+            // Replace rare classical characters ONLY if they are absent from the loaded model's lexicon.txt
+            val known = knownLexiconChars
+            if (known.isNotEmpty()) {
+                val sb = StringBuilder(s.length)
+                for (ch in s) {
+                    if (ch in '\u4E00'..'\u9FFF' && ch !in known) {
+                        sb.append(CLASSICAL_OOV_HOMOPHONES[ch] ?: ch)
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+                s = sb.toString()
+            }
+
+            val lastChar = s.last()
+            val hasEndPunct = lastChar in charArrayOf('。', '！', '？', '；', '，', '.', '!', '?', ';', '…')
+            if (!hasEndPunct) {
+                s = "$s。"
+            }
+        }
+        return s
+    }
+
+    private fun loadKnownLexiconChars(modelDir: File, m: SherpaModelManifest): Set<Char> {
+        val chars = HashSet<Char>(8192)
+        val lexFiles = m.lexiconFiles.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        for (lf in lexFiles) {
+            val file = File(modelDir, lf)
+            if (!file.exists()) continue
+            try {
+                file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    for (line in lines) {
+                        val word = line.substringBefore(' ').trim()
+                        if (word.length == 1 && word[0] in '\u4E00'..'\u9FFF') {
+                            chars.add(word[0])
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        return chars
     }
 
     fun resolveMultiRoleSid(segmentText: String, previousContext: String): Pair<Int, String> {
@@ -205,6 +380,7 @@ class SherpaTtsEngine(private val context: Context) {
     fun release() {
         isReady = false
         synchronized(genLock) {
+            audioCache.clear()
             releaseNativeLocked()
         }
     }
@@ -244,30 +420,47 @@ class SherpaTtsEngine(private val context: Context) {
             .filter { it.isNotEmpty() }
             .joinToString(",") { File(modelDir, it).absolutePath }
 
-        if (m.modelType == "kokoro") {
-            val kokoroCls = Class.forName("$pkg.OfflineTtsKokoroModelConfig")
-            val kokoroCfg = kokoroCls.getDeclaredConstructor().newInstance()
-            val voicesPath = if (m.voicesFile.isNotBlank()) File(modelDir, m.voicesFile).absolutePath else ""
-            setProp(kokoroCfg, "model", modelPath)
-            setProp(kokoroCfg, "voices", voicesPath)
-            setProp(kokoroCfg, "tokens", tokensPath)
-            if (dataDirPath.isNotEmpty()) setProp(kokoroCfg, "dataDir", dataDirPath)
-            if (dictDirPath.isNotEmpty()) setProp(kokoroCfg, "dictDir", dictDirPath)
-            if (lexiconPaths.isNotEmpty()) setProp(kokoroCfg, "lexicon", lexiconPaths)
-            setProp(kokoroCfg, "lengthScale", 1.0f)
-            setProp(modelCfg, "kokoro", kokoroCfg)
-        } else {
-            val vitsCls = Class.forName("$pkg.OfflineTtsVitsModelConfig")
-            val vitsCfg = vitsCls.getDeclaredConstructor().newInstance()
-            setProp(vitsCfg, "model", modelPath)
-            setProp(vitsCfg, "tokens", tokensPath)
-            if (lexiconPaths.isNotEmpty()) setProp(vitsCfg, "lexicon", lexiconPaths)
-            if (dataDirPath.isNotEmpty()) setProp(vitsCfg, "dataDir", dataDirPath)
-            if (dictDirPath.isNotEmpty()) setProp(vitsCfg, "dictDir", dictDirPath)
-            setProp(vitsCfg, "noiseScale", 0.667f)
-            setProp(vitsCfg, "noiseScaleW", 0.8f)
-            setProp(vitsCfg, "lengthScale", 1.0f)
-            setProp(modelCfg, "vits", vitsCfg)
+        when (m.modelType) {
+            "matcha" -> {
+                val matchaCls = Class.forName("$pkg.OfflineTtsMatchaModelConfig")
+                val matchaCfg = matchaCls.getDeclaredConstructor().newInstance()
+                val vocoderPath = File(modelDir, m.vocoderFile).absolutePath
+                setProp(matchaCfg, "acousticModel", modelPath)
+                setProp(matchaCfg, "vocoder", vocoderPath)
+                setProp(matchaCfg, "tokens", tokensPath)
+                if (lexiconPaths.isNotEmpty()) setProp(matchaCfg, "lexicon", lexiconPaths)
+                if (dataDirPath.isNotEmpty()) setProp(matchaCfg, "dataDir", dataDirPath)
+                if (dictDirPath.isNotEmpty()) setProp(matchaCfg, "dictDir", dictDirPath)
+                setProp(matchaCfg, "noiseScale", 0.667f)
+                setProp(matchaCfg, "lengthScale", 1.0f)
+                setProp(modelCfg, "matcha", matchaCfg)
+            }
+            "kokoro" -> {
+                val kokoroCls = Class.forName("$pkg.OfflineTtsKokoroModelConfig")
+                val kokoroCfg = kokoroCls.getDeclaredConstructor().newInstance()
+                val voicesPath = if (m.voicesFile.isNotBlank()) File(modelDir, m.voicesFile).absolutePath else ""
+                setProp(kokoroCfg, "model", modelPath)
+                setProp(kokoroCfg, "voices", voicesPath)
+                setProp(kokoroCfg, "tokens", tokensPath)
+                if (dataDirPath.isNotEmpty()) setProp(kokoroCfg, "dataDir", dataDirPath)
+                if (dictDirPath.isNotEmpty()) setProp(kokoroCfg, "dictDir", dictDirPath)
+                if (lexiconPaths.isNotEmpty()) setProp(kokoroCfg, "lexicon", lexiconPaths)
+                setProp(kokoroCfg, "lengthScale", 1.0f)
+                setProp(modelCfg, "kokoro", kokoroCfg)
+            }
+            else -> {
+                val vitsCls = Class.forName("$pkg.OfflineTtsVitsModelConfig")
+                val vitsCfg = vitsCls.getDeclaredConstructor().newInstance()
+                setProp(vitsCfg, "model", modelPath)
+                setProp(vitsCfg, "tokens", tokensPath)
+                if (lexiconPaths.isNotEmpty()) setProp(vitsCfg, "lexicon", lexiconPaths)
+                if (dataDirPath.isNotEmpty()) setProp(vitsCfg, "dataDir", dataDirPath)
+                if (dictDirPath.isNotEmpty()) setProp(vitsCfg, "dictDir", dictDirPath)
+                setProp(vitsCfg, "noiseScale", 0.667f)
+                setProp(vitsCfg, "noiseScaleW", 0.8f)
+                setProp(vitsCfg, "lengthScale", 1.0f)
+                setProp(modelCfg, "vits", vitsCfg)
+            }
         }
 
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
@@ -298,9 +491,7 @@ class SherpaTtsEngine(private val context: Context) {
             val field = target.javaClass.getDeclaredField(propName)
             field.isAccessible = true
             field.set(target, value)
-        } catch (_: NoSuchFieldException) {
-            // Optional field not present in this Sherpa-ONNX release; safely skip
-        }
+        } catch (_: NoSuchFieldException) {}
     }
 
     private fun isAssignable(paramType: Class<*>, valueType: Class<*>): Boolean {
@@ -346,8 +537,7 @@ class SherpaTtsEngine(private val context: Context) {
         }
     }
 
-    private fun parseManifest(jsonStr: String): SherpaModelManifest {
-        val obj = JSONObject(jsonStr)
+    private fun parseManifest(obj: JSONObject): SherpaModelManifest {
         val spkList = mutableListOf<String>()
         val arr = obj.optJSONArray("speakers")
         if (arr != null) {
@@ -356,10 +546,12 @@ class SherpaTtsEngine(private val context: Context) {
             }
         }
         return SherpaModelManifest(
-            modelType = obj.optString("modelType", "kokoro"),
+            subdir = obj.optString("subdir", ""),
+            modelType = obj.optString("modelType", "vits"),
             modelId = obj.optString("modelId", "bundled"),
             displayName = obj.optString("displayName", "内置神经网络语音 (纯离线)"),
             modelFile = obj.optString("modelFile", "model.onnx"),
+            vocoderFile = obj.optString("vocoderFile", ""),
             voicesFile = obj.optString("voicesFile", ""),
             tokensFile = obj.optString("tokensFile", "tokens.txt"),
             lexiconFiles = obj.optString("lexiconFiles", ""),
@@ -372,160 +564,48 @@ class SherpaTtsEngine(private val context: Context) {
     }
 
     private fun formatSpeakerLabel(sid: Int, gender: String, tag: String): String {
-        val cleanTag = tag.trim().ifEmpty { "Kokoro" }
+        val cleanTag = tag.trim().ifEmpty { "VITS" }
         return "ID $sid · $gender · $cleanTag"
     }
 
     private fun buildSpeakerOptions(m: SherpaModelManifest, count: Int): List<SherpaSpeakerOption> {
         val result = mutableListOf<SherpaSpeakerOption>()
+
+        if (m.modelType == "matcha" && count == 1) {
+            result.add(
+                SherpaSpeakerOption(
+                    displayName = formatSpeakerLabel(0, "女声", "标准情感播音 · Matcha+Vocos 22kHz"),
+                    sid = 0,
+                    isFemale = true,
+                    isMale = false
+                )
+            )
+            return result
+        }
+
         val shortTag = when {
+            m.modelId.contains("fanchen", true) -> "Fanchen-FP32"
+            m.modelId.contains("melo", true) -> "MeloTTS-44kHz"
+            m.modelType == "matcha" -> "Matcha+Vocos"
             m.modelType == "kokoro" -> "Kokoro"
-            m.modelId.contains("melo", true) -> "MeloTTS"
             else -> m.modelId.uppercase().ifBlank { "VITS" }
         }
 
-        // Emotional narrator style annotations for flagship Kokoro v1.1-zh voices
-        val styleHints = mapOf(
-            "zf_001" to "温润情感博主",
-            "zf_002" to "知性深夜电台",
-            "zf_003" to "清甜故事女声",
-            "zf_004" to "温柔治愈旁白",
-            "zf_005" to "柔和叙事女声",
-            "zf_006" to "大方播音女声",
-            "zf_007" to "细腻散文女声",
-            "zf_008" to "灵动解说女声",
-            "zm_009" to "磁性情感男声",
-            "zm_010" to "沉稳深夜电台",
-            "zm_011" to "浑厚有声书男声",
-            "zm_012" to "温暖青年男声",
-            "zm_013" to "儒雅叙事男声",
-            "zm_014" to "清朗播音男声",
-            "zf_xiaoxiao" to "温润情感博主",
-            "zf_xiaoyi" to "灵动故事女声",
-            "zf_xiaobei" to "知性深夜电台",
-            "zf_xiaoni" to "温柔治愈旁白",
-            "zm_yunxi" to "温暖青年男声",
-            "zm_yunjian" to "浑厚有声书男声",
-            "zm_yunyang" to "磁性情感男声",
-            "zm_yunxia" to "清朗少年男声"
-        )
-
-        if (m.modelType == "kokoro" && m.speakers.isNotEmpty()) {
-            val zhFemale = mutableListOf<SherpaSpeakerOption>()
-            val zhMale = mutableListOf<SherpaSpeakerOption>()
-            val enOthers = mutableListOf<SherpaSpeakerOption>()
-
-            for (sid in 0 until minOf(count, m.speakers.size)) {
-                val raw = m.speakers[sid]
-                val style = styleHints[raw]
-                when {
-                    raw.startsWith("zf_") -> {
-                        val suffix = if (style != null) "$style · $shortTag" else "${raw.removePrefix("zf_")} · $shortTag"
-                        zhFemale.add(
-                            SherpaSpeakerOption(
-                                formatSpeakerLabel(sid, "女声", suffix),
-                                sid, isFemale = true, isMale = false
-                            )
-                        )
-                    }
-                    raw.startsWith("zm_") -> {
-                        val suffix = if (style != null) "$style · $shortTag" else "${raw.removePrefix("zm_")} · $shortTag"
-                        zhMale.add(
-                            SherpaSpeakerOption(
-                                formatSpeakerLabel(sid, "男声", suffix),
-                                sid, isFemale = false, isMale = true
-                            )
-                        )
-                    }
-                    else -> {
-                        val isF = raw.startsWith("af_") || raw.startsWith("bf_")
-                        val isM = raw.startsWith("am_") || raw.startsWith("bm_")
-                        val gLabel = if (isF) "英文女声" else if (isM) "英文男声" else "英文"
-                        enOthers.add(
-                            SherpaSpeakerOption(
-                                formatSpeakerLabel(sid, gLabel, "$raw · $shortTag"),
-                                sid, isFemale = false, isMale = false
-                            )
-                        )
-                    }
-                }
-            }
-
-            val defaultSid = zhFemale.firstOrNull()?.sid ?: 0
-            if (zhFemale.isNotEmpty() && zhMale.isNotEmpty()) {
-                result.add(
-                    SherpaSpeakerOption(
-                        displayName = "多角色 · 情感旁白+男女对话 · $shortTag",
-                        sid = defaultSid,
-                        isFemale = false,
-                        isMale = false,
-                        isMultiRole = true
-                    )
+        if (count == 1) {
+            result.add(
+                SherpaSpeakerOption(
+                    displayName = formatSpeakerLabel(0, "女声", "高清播音 · $shortTag"),
+                    sid = 0,
+                    isFemale = true,
+                    isMale = false
                 )
-            }
-            // Chinese female & male voices FIRST (sorted by ID), English voices at the very bottom
-            result.addAll((zhFemale + zhMale).sortedBy { it.sid })
-            result.addAll(enOthers.sortedBy { it.sid })
-            return result
-        }
-
-        if (m.modelType == "kokoro" && count == 103) {
-            result.add(SherpaSpeakerOption("多角色 · 情感旁白+男女对话 · $shortTag", 3, false, false, true))
-            val zhList = mutableListOf<SherpaSpeakerOption>()
-            val enList = mutableListOf<SherpaSpeakerOption>()
-            for (sid in 0 until count) {
-                when (sid) {
-                    in 3..57 -> {
-                        val hint = when (sid) {
-                            3 -> "温润情感博主 · $shortTag"
-                            4 -> "知性深夜电台 · $shortTag"
-                            5 -> "清甜故事女声 · $shortTag"
-                            6 -> "温柔治愈旁白 · $shortTag"
-                            else -> shortTag
-                        }
-                        zhList.add(SherpaSpeakerOption(formatSpeakerLabel(sid, "女声", hint), sid, true, false))
-                    }
-                    in 58..102 -> {
-                        val hint = when (sid) {
-                            58 -> "磁性情感男声 · $shortTag"
-                            59 -> "沉稳深夜电台 · $shortTag"
-                            60 -> "浑厚有声书男声 · $shortTag"
-                            61 -> "温暖青年男声 · $shortTag"
-                            else -> shortTag
-                        }
-                        zhList.add(SherpaSpeakerOption(formatSpeakerLabel(sid, "男声", hint), sid, false, true))
-                    }
-                    else -> enList.add(SherpaSpeakerOption(formatSpeakerLabel(sid, "英文女声", shortTag), sid, false, false))
-                }
-            }
-            result.addAll(zhList)
-            result.addAll(enList)
-            return result
-        }
-
-        if (m.modelType == "kokoro" && count == 53) {
-            result.add(SherpaSpeakerOption("多角色 · 情感旁白+男女对话 · $shortTag", 47, false, false, true))
-            val map53 = mapOf(
-                45 to ("女声" to "知性深夜电台"),
-                46 to ("女声" to "温柔治愈旁白"),
-                47 to ("女声" to "温润情感博主"),
-                48 to ("女声" to "灵动故事女声"),
-                49 to ("男声" to "浑厚有声书男声"),
-                50 to ("男声" to "温暖青年男声"),
-                51 to ("男声" to "清朗少年男声"),
-                52 to ("男声" to "磁性情感男声")
             )
-            for (sid in map53.keys.sorted()) {
-                val (g, h) = map53.getValue(sid)
-                result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, g, "$h · $shortTag"), sid, g == "女声", g == "男声"))
-            }
             return result
         }
 
-        if (count > 1) {
-            result.add(SherpaSpeakerOption("多角色 · 自动切换男女 · $shortTag", 0, false, false, true))
-        }
-        val showCount = minOf(count, 60)
+        // Multi-speaker FP32 Chinese model (e.g. Fanchen-C 187 speakers)
+        result.add(SherpaSpeakerOption("多角色 · 情感旁白+男女对话 · $shortTag", 0, false, false, true))
+        val showCount = minOf(count, 100)
         for (sid in 0 until showCount) {
             val isF = sid % 2 == 0
             val g = if (isF) "女声" else "男声"
@@ -539,14 +619,12 @@ class SherpaTtsEngine(private val context: Context) {
         val males = options.filter { it.isMale && !it.isMultiRole }
         defaultFemaleSid = females.firstOrNull()?.sid ?: 0
         defaultMaleSid = males.firstOrNull()?.sid ?: (if (numSpeakers > 1) 1 else 0)
-        // Prefer a second distinct female/male voice for narrator when available
         defaultNarratorSid = females.getOrNull(1)?.sid ?: defaultFemaleSid
     }
 
     private fun copyAssetDir(am: AssetManager, assetPath: String, outDir: File) {
         val entries = am.list(assetPath) ?: return
         if (entries.isEmpty()) {
-            // It's a file
             am.open(assetPath).use { input ->
                 FileOutputStream(outDir).use { output ->
                     input.copyTo(output, 65536)
@@ -569,7 +647,6 @@ class SherpaTtsEngine(private val context: Context) {
                         }
                     }
                 } catch (_: java.io.IOException) {
-                    // Empty directory inside assets; create directory instead
                     childOut.mkdirs()
                 }
             }

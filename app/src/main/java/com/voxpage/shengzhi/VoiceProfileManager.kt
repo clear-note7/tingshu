@@ -41,19 +41,18 @@ data class ResolvedSpeakParams(
 
 object VoiceProfileManager {
 
-    const val ENGINE_SHERPA_BUILTIN = "__SHERPA_ONNX_BUILTIN__"
+    const val ENGINE_SHERPA_PREFIX = "__SHERPA_MODEL__:"
 
     /**
      * 发现手机上真实可用的本地离线 TTS 引擎（内置 Sherpa-ONNX 排第一，随后是 MultiTTS / 系统引擎等）
      */
     fun discoverEngineChoices(
         tts: TextToSpeech?,
-        hasBundledSherpa: Boolean,
-        sherpaLabel: String
+        bundledModels: List<SherpaModelManifest>
     ): List<Pair<String, String?>> {
         val result = mutableListOf<Pair<String, String?>>()
-        if (hasBundledSherpa) {
-            result.add(sherpaLabel to ENGINE_SHERPA_BUILTIN)
+        for (m in bundledModels) {
+            result.add(m.displayName to "$ENGINE_SHERPA_PREFIX${m.modelId}")
         }
         result.add("系统默认引擎 (直通原声)" to null)
 
@@ -146,22 +145,28 @@ object VoiceProfileManager {
         emotionIntensity: Float,
         userRate: Float,
         userPitch: Float,
-        segmentText: String
+        segmentText: String,
+        preserveNeuralTones: Boolean = false
     ): Pair<Float, Float> {
         val intensity = emotionIntensity.coerceIn(0f, 1f)
-        var pPitch = 0f
         var pRate = 0f
+        var pPitch = 0f
         if (segmentText.contains("！") || segmentText.contains("!")) {
-            pPitch += 0.06f * intensity
-            pRate += 0.05f * intensity
+            pRate += 0.04f * intensity
+            if (!preserveNeuralTones) pPitch += 0.05f * intensity
         } else if (segmentText.contains("？") || segmentText.contains("?")) {
-            pPitch += 0.05f * intensity
+            if (!preserveNeuralTones) pPitch += 0.04f * intensity
         } else if (segmentText.contains("……") || segmentText.contains("...")) {
             pRate -= 0.08f * intensity
-            pPitch -= 0.03f * intensity
+            if (!preserveNeuralTones) pPitch -= 0.03f * intensity
         }
         val finalRate = (userRate + emotion.rateDelta * intensity + pRate).coerceIn(0.5f, 2.2f)
-        val finalPitch = (userPitch + emotion.pitchDelta * intensity + pPitch).coerceIn(0.5f, 1.8f)
+        // For neural TTS models, keep pitch faithful to userPitch so Mandarin 4-tones are NEVER warped!
+        val finalPitch = if (preserveNeuralTones) {
+            userPitch.coerceIn(0.5f, 1.8f)
+        } else {
+            (userPitch + emotion.pitchDelta * intensity + pPitch).coerceIn(0.5f, 1.8f)
+        }
         return Pair(finalRate, finalPitch)
     }
 
