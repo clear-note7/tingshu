@@ -119,9 +119,15 @@ object VoiceProfileManager {
         for (v in offlineVoices) {
             val shortName = v.name.substringAfterLast('#').ifBlank { v.name }
             val localeTag = v.locale?.toLanguageTag().orEmpty()
+            val lowerName = v.name.lowercase(Locale.US)
+            val genderTag = when {
+                lowerName.contains("female") || lowerName.contains("woman") || lowerName.contains("girl") || lowerName.contains("xiaoxiao") || lowerName.contains("xiaolu") -> "女声"
+                lowerName.contains("male") || lowerName.contains("man") || lowerName.contains("boy") || lowerName.contains("yunxi") || lowerName.contains("yunjian") -> "男声"
+                else -> "中性"
+            }
             list.add(
                 VoicePreset(
-                    displayName = "本机离线 · $shortName ($localeTag)",
+                    displayName = "ID $shortName · $genderTag · $localeTag",
                     locale = v.locale ?: Locale.SIMPLIFIED_CHINESE,
                     directVoiceName = v.name
                 )

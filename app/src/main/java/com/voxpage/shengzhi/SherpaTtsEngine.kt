@@ -334,53 +334,60 @@ class SherpaTtsEngine(private val context: Context) {
         )
     }
 
+    private fun formatSpeakerLabel(sid: Int, gender: String, tag: String): String {
+        val cleanTag = tag.trim().ifEmpty { "VITS" }
+        return "ID $sid · $gender · $cleanTag"
+    }
+
     private fun buildSpeakerOptions(m: SherpaModelManifest, count: Int): List<SherpaSpeakerOption> {
         val result = mutableListOf<SherpaSpeakerOption>()
+        val tag = m.modelId.uppercase().ifBlank { "VVTTC" }
 
         if (m.modelType == "kokoro" && m.speakers.isNotEmpty()) {
             val zhFemale = mutableListOf<SherpaSpeakerOption>()
             val zhMale = mutableListOf<SherpaSpeakerOption>()
             val enOthers = mutableListOf<SherpaSpeakerOption>()
 
-            val friendlyMap = mapOf(
-                "zf_xiaoxiao" to "晓晓 · 甜美自然女声",
-                "zf_xiaoyi" to "晓伊 · 灵动少女女声",
-                "zf_xiaobei" to "晓北 · 温柔知性女声",
-                "zf_xiaoni" to "晓妮 · 温润叙事女声",
-                "zm_yunxi" to "云希 · 阳光青年男声",
-                "zm_yunjian" to "云健 · 浑厚说书男声",
-                "zm_yunyang" to "云扬 · 磁性播音男声",
-                "zm_yunxia" to "云夏 · 清朗少年男声"
-            )
-
             for (sid in 0 until minOf(count, m.speakers.size)) {
                 val raw = m.speakers[sid]
-                val pretty = friendlyMap[raw]
                 when {
                     raw.startsWith("zf_") -> {
-                        val label = pretty ?: "中文女声 · ${raw.removePrefix("zf_")} (ID $sid)"
-                        zhFemale.add(SherpaSpeakerOption(label, sid, isFemale = true, isMale = false))
+                        val name = raw.removePrefix("zf_")
+                        zhFemale.add(
+                            SherpaSpeakerOption(
+                                formatSpeakerLabel(sid, "女声", "$name · $tag"),
+                                sid, isFemale = true, isMale = false
+                            )
+                        )
                     }
                     raw.startsWith("zm_") -> {
-                        val label = pretty ?: "中文男声 · ${raw.removePrefix("zm_")} (ID $sid)"
-                        zhMale.add(SherpaSpeakerOption(label, sid, isFemale = false, isMale = true))
+                        val name = raw.removePrefix("zm_")
+                        zhMale.add(
+                            SherpaSpeakerOption(
+                                formatSpeakerLabel(sid, "男声", "$name · $tag"),
+                                sid, isFemale = false, isMale = true
+                            )
+                        )
                     }
                     else -> {
                         val isF = raw.startsWith("af_") || raw.startsWith("bf_")
                         val isM = raw.startsWith("am_") || raw.startsWith("bm_")
-                        enOthers.add(SherpaSpeakerOption("英文音色 · $raw (ID $sid)", sid, isFemale = isF, isMale = isM))
+                        val gLabel = if (isF) "女声" else if (isM) "男声" else "中性"
+                        enOthers.add(
+                            SherpaSpeakerOption(
+                                formatSpeakerLabel(sid, gLabel, "$raw · $tag"),
+                                sid, isFemale = isF, isMale = isM
+                            )
+                        )
                     }
                 }
             }
 
-            // Put the best Chinese female & male voices right at the top, followed by multi-role and all others
-            val topFemale = zhFemale.take(6)
-            val topMale = zhMale.take(6)
-            val defaultSid = topFemale.firstOrNull()?.sid ?: 0
+            val defaultSid = zhFemale.firstOrNull()?.sid ?: 0
             if (zhFemale.isNotEmpty() && zhMale.isNotEmpty()) {
                 result.add(
                     SherpaSpeakerOption(
-                        displayName = "多角色智能配音（旁白 + 真实男女声对话）",
+                        displayName = "多角色 · 旁白+男女对话 · $tag",
                         sid = defaultSid,
                         isFemale = false,
                         isMale = false,
@@ -388,55 +395,44 @@ class SherpaTtsEngine(private val context: Context) {
                     )
                 )
             }
-            // Interleave top female & male voices first for effortless discovery
-            val maxTop = maxOf(topFemale.size, topMale.size)
-            for (i in 0 until maxTop) {
-                if (i < topFemale.size) result.add(topFemale[i])
-                if (i < topMale.size) result.add(topMale[i])
-            }
-            result.addAll(zhFemale.drop(6))
-            result.addAll(zhMale.drop(6))
-            result.addAll(enOthers)
+            val ordered = (zhFemale + zhMale + enOthers).sortedBy { it.sid }
+            result.addAll(ordered)
             return result
         }
 
-        // Known fallback for kokoro v1.0 (53 speakers) if speakers.json wasn't fetched
         if (m.modelType == "kokoro" && count == 53) {
-            result.add(SherpaSpeakerOption("多角色智能配音（旁白 + 真实男女声对话）", 47, false, false, true))
-            result.add(SherpaSpeakerOption("晓晓 · 甜美自然女声 (ID 47)", 47, true, false))
-            result.add(SherpaSpeakerOption("云希 · 阳光青年男声 (ID 50)", 50, false, true))
-            result.add(SherpaSpeakerOption("晓伊 · 灵动少女女声 (ID 48)", 48, true, false))
-            result.add(SherpaSpeakerOption("云健 · 浑厚说书男声 (ID 49)", 49, false, true))
-            result.add(SherpaSpeakerOption("晓北 · 温柔知性女声 (ID 45)", 45, true, false))
-            result.add(SherpaSpeakerOption("云扬 · 磁性播音男声 (ID 52)", 52, false, true))
-            result.add(SherpaSpeakerOption("晓妮 · 温润叙事女声 (ID 46)", 46, true, false))
-            result.add(SherpaSpeakerOption("云夏 · 清朗少年男声 (ID 51)", 51, false, true))
+            result.add(SherpaSpeakerOption("多角色 · 旁白+男女对话 · $tag", 47, false, false, true))
+            val map53 = mapOf(
+                45 to "女声", 46 to "女声", 47 to "女声", 48 to "女声",
+                49 to "男声", 50 to "男声", 51 to "男声", 52 to "男声"
+            )
+            for (sid in map53.keys.sorted()) {
+                result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, map53.getValue(sid), tag), sid, map53[sid] == "女声", map53[sid] == "男声"))
+            }
             return result
         }
 
-        // Known fallback for kokoro v1.1-zh (103 speakers) if speakers.json wasn't fetched
         if (m.modelType == "kokoro" && count == 103) {
-            result.add(SherpaSpeakerOption("多角色智能配音（旁白 + 真实男女声对话）", 3, false, false, true))
-            for (sid in 3..57) {
-                result.add(SherpaSpeakerOption("中文女声 #${sid - 2} (ID $sid)", sid, true, false))
-            }
-            for (sid in 58..102) {
-                result.add(SherpaSpeakerOption("中文男声 #${sid - 57} (ID $sid)", sid, false, true))
-            }
-            for (sid in 0..2) {
-                result.add(SherpaSpeakerOption("英文女声 #${sid + 1} (ID $sid)", sid, true, false))
+            result.add(SherpaSpeakerOption("多角色 · 旁白+男女对话 · $tag", 3, false, false, true))
+            for (sid in 0 until count) {
+                val g = when {
+                    sid in 3..57 -> "女声"
+                    sid in 58..102 -> "男声"
+                    else -> "女声"
+                }
+                result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, g, tag), sid, g == "女声", g == "男声"))
             }
             return result
         }
 
-        // Generic / AISHELL-3 multi-speaker VITS model (fast offline multi-speaker)
         if (count > 1) {
-            result.add(SherpaSpeakerOption("多角色智能配音（极速旁白+男女对话）", 0, false, false, true))
+            result.add(SherpaSpeakerOption("多角色 · 自动切换男女 · $tag", 0, false, false, true))
         }
-        val showCount = minOf(count, 40)
+        val showCount = minOf(count, 60)
         for (sid in 0 until showCount) {
-            val tag = if (sid % 2 == 0) "女声" else "男声"
-            result.add(SherpaSpeakerOption("VITS $tag #${sid + 1} (ID $sid)", sid, sid % 2 == 0, sid % 2 == 1))
+            val isF = sid % 2 == 0
+            val g = if (isF) "女声" else "男声"
+            result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, g, tag), sid, isF, !isF))
         }
         return result
     }

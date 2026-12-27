@@ -165,13 +165,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var emotionIntensity = 0.5f
     private var selectedEmotion: EmotionStyle = EmotionStyle.NEUTRAL
 
-    // 5 段经典文言播音试听样段（支持随机切换试听）
+    // 3 段经典文言播音试听台词（支持随机切换试听）
     private val previewSamples = listOf(
-        "潦水尽而寒潭清，烟光凝而暮山紫。俨骖騑于上路，访风景于崇阿。",
-        "晓雾将歇，猿鸟乱鸣；夕日欲颓，沉鳞竞跃。实是欲界之仙都，自康乐以来，未复有能与其奇者。",
-        "风烟俱净，天山共色。从流飘荡，任意东西。自富阳至桐庐一百许里，奇山异水，天下独绝。",
-        "白露暖空，素月流天。升清辉于霄汉，泻流光于山川。睹皓月之皎皎，感世事之悠悠。",
-        "清风徐来，水波不兴。举酒属客，诵明月之诗，歌窈窕之章。少焉，月出于东山之上。"
+        "云销雨霁，彩彻区明。落霞与孤鹜齐飞，秋水共长天一色。",
+        "江天一色无纤尘，皎皎空中孤月轮。",
+        "念天地之悠悠，独怆然而涕下！"
     )
     private var lastSampleIndex = -1
 
@@ -496,9 +494,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.07"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.09"
         } catch (_: Exception) {
-            "1.0.07"
+            "1.0.09"
         }
         tvVersion.text = "v$ver"
     }
@@ -1333,6 +1331,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         updateSpeakButton()
 
         sherpaPlayJob = uiScope.launch(Dispatchers.Default) {
+            var track: AudioTrack? = null
             try {
                 val outRate = sherpaEngine.sampleRate
                 val minBuf = AudioTrack.getMinBufferSize(
@@ -1341,7 +1340,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     AudioFormat.ENCODING_PCM_16BIT
                 ).coerceAtLeast(4096)
 
-                val track = AudioTrack.Builder()
+                val createdTrack = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1355,25 +1354,49 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
-                    .setBufferSizeInBytes(minBuf * 2)
+                    .setBufferSizeInBytes(minBuf * 4)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
 
-                activeAudioTrack = track
-                track.play()
+                track = createdTrack
+                activeAudioTrack = createdTrack
+                createdTrack.play()
 
-                // Prefetch first chunk immediately, then overlap next chunk generation with playback
-                fun launchChunkGen(index: Int) = async(Dispatchers.Default) {
+                fun generateChunkWithRetry(index: Int): Triple<SherpaGeneratedAudio, Float, String> {
                     val ch = chunks[index]
                     val prev = if (index > 0) chunks[index - 1].text else {
                         fullText.substring((ch.startOffset - 40).coerceAtLeast(0), ch.startOffset)
                     }
                     val (sid, effRate, pitchAndRole) = resolveSherpaParams(ch.text, prev)
-                    val audio = sherpaEngine.generate(ch.text, sid, effRate)
-                    Triple(audio, pitchAndRole.first, pitchAndRole.second)
+                    var lastErr: Throwable? = null
+                    for (attempt in 0..2) {
+                        try {
+                            val audio = sherpaEngine.generate(ch.text, sid, effRate)
+                            if (audio.samples.isNotEmpty()) {
+                                return Triple(audio, pitchAndRole.first, pitchAndRole.second)
+                            }
+                        } catch (t: Throwable) {
+                            lastErr = t
+                        }
+                        // Fallback split if a long chunk failed in native engine
+                        if (ch.text.length > 24) {
+                            val mid = ch.text.length / 2
+                            val partA = sherpaEngine.generate(ch.text.substring(0, mid), sid, effRate)
+                            val partB = sherpaEngine.generate(ch.text.substring(mid), sid, effRate)
+                            val merged = partA.samples + partB.samples
+                            if (merged.isNotEmpty()) {
+                                return Triple(
+                                    SherpaGeneratedAudio(merged, partA.sampleRate),
+                                    pitchAndRole.first,
+                                    pitchAndRole.second
+                                )
+                            }
+                        }
+                    }
+                    throw IllegalStateException(lastErr?.message ?: "长句合成失败")
                 }
 
-                var currentDeferred = launchChunkGen(0)
+                var currentDeferred = async(Dispatchers.Default) { generateChunkWithRetry(0) }
 
                 for (idx in chunks.indices) {
                     if (!isActive || mySession != ttsSessionId) break
@@ -1383,15 +1406,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         if (mySession == ttsSessionId) {
                             val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
                                 .toInt().coerceIn(0, 100)
-                            setStatus("神经网络正在合成并朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字）…")
+                            setStatus("正在合成并朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字）…")
                         }
                     }
 
                     val (generated, effPitch, roleLabel) = currentDeferred.await()
                     if (!isActive || mySession != ttsSessionId) break
 
-                    // Start synthesizing next chunk while playing current chunk for gapless reading!
-                    val nextDeferred = if (idx + 1 < chunks.size) launchChunkGen(idx + 1) else null
+                    val nextDeferred = if (idx + 1 < chunks.size) {
+                        async(Dispatchers.Default) { generateChunkWithRetry(idx + 1) }
+                    } else {
+                        null
+                    }
 
                     withContext(Dispatchers.Main) {
                         if (mySession == ttsSessionId) {
@@ -1404,19 +1430,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                     if (abs(effPitch - 1.0f) > 0.01f) {
                         try {
-                            track.playbackParams = track.playbackParams.setPitch(effPitch.coerceIn(0.5f, 1.8f))
+                            createdTrack.playbackParams = createdTrack.playbackParams.setPitch(effPitch.coerceIn(0.5f, 1.8f))
                         } catch (_: Exception) {}
                     }
 
+                    // Add natural pause after period / paragraph endings so sentence boundaries are audible
+                    val trimmedChunk = chunk.text.trimEnd()
+                    val endsWithParagraph = chunk.text.endsWith("\n")
+                    val endsWithSentence = trimmedChunk.endsWith("。") || trimmedChunk.endsWith("！") ||
+                        trimmedChunk.endsWith("？") || trimmedChunk.endsWith(".") ||
+                        trimmedChunk.endsWith("!") || trimmedChunk.endsWith("?")
+                    val pauseMs = when {
+                        endsWithParagraph -> 420
+                        endsWithSentence -> 280
+                        trimmedChunk.endsWith("；") || trimmedChunk.endsWith(";") -> 180
+                        else -> 60
+                    }
+                    val silenceSamples = (outRate * pauseMs) / 1000
+
                     val samples = generated.samples
-                    val totalSamples = samples.size
+                    val totalSamples = samples.size + silenceSamples
                     val pcm = ShortArray(totalSamples)
-                    for (i in 0 until totalSamples) {
+                    for (i in samples.indices) {
                         pcm[i] = (samples[i].coerceIn(-1.0f, 1.0f) * 32767.0f).toInt().toShort()
                     }
+                    // Remaining tail stays 0 (silence pause)
 
-                    // Calibrate chars/sec for accurate ±5s / ±15s seek
-                    val chunkDurSec = totalSamples.toFloat() / generated.sampleRate.coerceAtLeast(8000)
+                    val chunkDurSec = samples.size.toFloat() / generated.sampleRate.coerceAtLeast(8000)
                     val spokenChars = chunk.text.trim().length
                     if (spokenChars >= 10 && chunkDurSec >= 0.8f) {
                         val obsBase = (spokenChars / chunkDurSec) / speechRate.coerceAtLeast(0.5f)
@@ -1429,7 +1469,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     var offset = 0
                     while (offset < totalSamples && isActive && mySession == ttsSessionId) {
                         val count = minOf(step, totalSamples - offset)
-                        track.write(pcm, offset, count)
+                        createdTrack.write(pcm, offset, count)
                         offset += count
                         val frac = offset.toFloat() / totalSamples.coerceAtLeast(1)
                         ttsCharOffset = (chunk.startOffset + (chunk.text.length * frac).toInt())
@@ -1444,19 +1484,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
 
+                // Wait for final audio frames to finish playing before stopping track (prevents early cut-off near end)
                 if (isActive && mySession == ttsSessionId) {
+                    val estTailMs = ((minBuf / 2.0) / outRate.coerceAtLeast(8000) * 1000.0).toLong().coerceIn(200L, 1200L)
+                    kotlinx.coroutines.delay(estTailMs)
                     withContext(Dispatchers.Main) {
                         if (mySession == ttsSessionId) {
                             isSpeaking = false
                             ttsPaused = false
                             ttsCharOffset = 0
                             updateSpeakButton()
-                            setStatus("朗读完成")
+                            setStatus("朗读完成（100%）")
                         }
                     }
                 }
             } catch (e: Exception) {
-                if (mySession == ttsSessionId) {
+                if (mySession == ttsSessionId && e !is kotlinx.coroutines.CancellationException) {
                     withContext(Dispatchers.Main) {
                         isSpeaking = false
                         ttsPaused = ttsCharOffset in 1 until fullText.length
@@ -1465,9 +1508,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             } finally {
-                val track = activeAudioTrack
-                if (track != null && mySession == ttsSessionId) {
+                if (activeAudioTrack === track) {
                     activeAudioTrack = null
+                }
+                if (track != null) {
                     try {
                         track.stop()
                         track.release()
@@ -1563,7 +1607,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
 
                     ttsCharOffset = chunk.endOffset
-                    mainHandler.post { speakChunkAt(idx + 1) }
+                    val trimmed = chunk.text.trimEnd()
+                    val pauseMs = when {
+                        chunk.text.endsWith("\n") -> 380L
+                        trimmed.endsWith("。") || trimmed.endsWith("！") || trimmed.endsWith("？") -> 260L
+                        else -> 60L
+                    }
+                    mainHandler.postDelayed({ speakChunkAt(idx + 1) }, pauseMs)
                 }
 
                 @Deprecated("Deprecated in Java")
