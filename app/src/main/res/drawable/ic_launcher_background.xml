@@ -6,37 +6,36 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Deep Midnight Sapphire to Royal Indigo gradient -->
+    <!-- Bright Fresh Mint-Green to Clear Sky-Cyan diagonal gradient (zero dark tones) -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endColor="#312E81"
+                android:endColor="#06B6D4"
                 android:endX="108"
                 android:endY="108"
-                android:startColor="#0F172A"
+                android:startColor="#34D399"
                 android:startX="0"
                 android:startY="0"
                 android:type="linear" />
         </aapt:attr>
     </path>
 
-    <!-- Soft ambient cyan-violet glow centered behind the icon -->
-    <path android:pathData="M54,14 A40,40 0 1,0 54,94 A40,40 0 1,0 54,14 Z">
+    <!-- Warm sunny yellow-lime soft glow on upper-left -->
+    <path android:pathData="M24,4 A36,36 0 1,0 24,76 A36,36 0 1,0 24,4 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:centerX="54"
-                android:centerY="50"
-                android:endColor="#0038BDF8"
-                android:gradientRadius="42"
-                android:startColor="#6638BDF8"
+                android:centerX="24"
+                android:centerY="24"
+                android:endColor="#00FEF08A"
+                android:gradientRadius="48"
+                android:startColor="#99FEF08A"
                 android:type="radial" />
         </aapt:attr>
     </path>
 
-    <!-- Subtle geometric orbital ring -->
+    <!-- Crisp aqua ribbon highlight across lower-right -->
     <path
-        android:strokeColor="#818CF8"
-        android:strokeAlpha="0.24"
-        android:strokeWidth="1.2"
-        android:pathData="M54,22 A32,32 0 1,0 54,86 A32,32 0 1,0 54,22 Z" />
+        android:fillColor="#A5F3FC"
+        android:fillAlpha="0.28"
+        android:pathData="M0,84 Q54,66 108,78 L108,108 L0,108 Z" />
 </vector>

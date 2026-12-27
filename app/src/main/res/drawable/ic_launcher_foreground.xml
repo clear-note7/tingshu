@@ -1,59 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Frosted translucent badge disc (centered inside adaptive safe zone) -->
+    <!-- Soft bright turquoise drop shadow inside adaptive safe zone -->
+    <path
+        android:fillColor="#0891B2"
+        android:fillAlpha="0.18"
+        android:pathData="M34,35 L74,35 C77.3,35 80,37.7 80,41 L80,74 C80,77.3 77.3,80 74,80 L34,80 C30.7,80 28,77.3 28,74 L28,41 C28,37.7 30.7,35 34,35 Z" />
+
+    <!-- Pure white rounded squircle book-card container (clean & modern) -->
     <path
         android:fillColor="#FFFFFF"
-        android:fillAlpha="0.11"
-        android:pathData="M54,25 A29,29 0 1,0 54,83 A29,29 0 1,0 54,25 Z" />
+        android:pathData="M34,32 L74,32 C77.3,32 80,34.7 80,38 L80,71 C80,74.3 77.3,77 74,77 L34,77 C30.7,77 28,74.3 28,71 L28,38 C28,34.7 30.7,32 34,32 Z" />
 
-    <!-- Sleek 5-bar hi-fi acoustic wave (symmetric, crisp, luminous sky-cyan to pure white) -->
-    <!-- Bar 1 (far left) -->
+    <!-- Top sunny-yellow bookmark tab peeking neatly on upper-right -->
     <path
-        android:fillColor="#7DD3FC"
-        android:pathData="M34.5,45.5 C36.2,45.5 37.5,46.8 37.5,48.5 L37.5,56.5 C37.5,58.2 36.2,59.5 34.5,59.5 C32.8,59.5 31.5,58.2 31.5,56.5 L31.5,48.5 C31.5,46.8 32.8,45.5 34.5,45.5 Z" />
-    <!-- Bar 2 (mid left) -->
-    <path
-        android:fillColor="#BAE6FD"
-        android:pathData="M44.2,37 C46,37 47.4,38.4 47.4,40.2 L47.4,61.8 C47.4,63.6 46,65 44.2,65 C42.4,65 41,63.6 41,61.8 L41,40.2 C41,38.4 42.4,37 44.2,37 Z" />
-    <!-- Bar 3 (tall center focal bar) -->
-    <path android:pathData="M54,31 C56,31 57.6,32.6 57.6,34.6 L57.6,65.4 C57.6,67.4 56,69 54,69 C52,69 50.4,67.4 50.4,65.4 L50.4,34.6 C50.4,32.6 52,31 54,31 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endColor="#38BDF8"
-                android:endX="54"
-                android:endY="69"
-                android:startColor="#FFFFFF"
-                android:startX="54"
-                android:startY="31"
-                android:type="linear" />
-        </aapt:attr>
-    </path>
-    <!-- Bar 4 (mid right) -->
-    <path
-        android:fillColor="#BAE6FD"
-        android:pathData="M63.8,37 C65.6,37 67,38.4 67,40.2 L67,61.8 C67,63.6 65.6,65 63.8,65 C62,65 60.6,63.6 60.6,61.8 L60.6,40.2 C60.6,38.4 62,37 63.8,37 Z" />
-    <!-- Bar 5 (far right) -->
-    <path
-        android:fillColor="#7DD3FC"
-        android:pathData="M73.5,45.5 C75.2,45.5 76.5,46.8 76.5,48.5 L76.5,56.5 C76.5,58.2 75.2,59.5 73.5,59.5 C71.8,59.5 70.5,58.2 70.5,56.5 L70.5,48.5 C70.5,46.8 71.8,45.5 73.5,45.5 Z" />
+        android:fillColor="#FACC15"
+        android:pathData="M61,27 L71,27 C72.1,27 73,27.9 73,29 L73,41 L66,37 L59,41 L59,29 C59,27.9 59.9,27 61,27 Z" />
 
-    <!-- Minimalist open-page golden-white ribbon arc cradling the waveform underneath -->
+    <!-- Vibrant Coral-Red Play Triangle (Audio / Listen focal point) -->
     <path
-        android:strokeColor="#FDE68A"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M31,69.5 Q42.5,66 54,74 Q65.5,66 77,69.5" />
+        android:fillColor="#FF5A5F"
+        android:pathData="M39.5,43.5 C39.5,41.6 41.6,40.4 43.2,41.4 L55.8,49.4 C57.3,50.3 57.3,52.5 55.8,53.4 L43.2,61.4 C41.6,62.4 39.5,61.2 39.5,59.3 Z" />
+
+    <!-- Bright Emerald-Green & Cyan Dynamic Equalizer Bars on the right of play icon -->
     <path
-        android:strokeColor="#FFFFFF"
-        android:strokeAlpha="0.55"
-        android:strokeWidth="1.6"
-        android:strokeLineCap="round"
-        android:pathData="M35.5,75 Q44.5,72.5 54,78.5 Q63.5,72.5 72.5,75" />
+        android:fillColor="#10B981"
+        android:pathData="M62.5,45.5 C63.9,45.5 65,46.6 65,48 L65,55 C65,56.4 63.9,57.5 62.5,57.5 C61.1,57.5 60,56.4 60,55 L60,48 C60,46.6 61.1,45.5 62.5,45.5 Z" />
+    <path
+        android:fillColor="#06B6D4"
+        android:pathData="M70,41 C71.4,41 72.5,42.1 72.5,43.5 L72.5,59.5 C72.5,60.9 71.4,62 70,62 C68.6,62 67.5,60.9 67.5,59.5 L67.5,43.5 C67.5,42.1 68.6,41 70,41 Z" />
+
+    <!-- Minimalist sunny-yellow & fresh-green text lines at the bottom of the card -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M39,66.5 L59,66.5 C60.1,66.5 61,67.4 61,68.5 C61,69.6 60.1,70.5 59,70.5 L39,70.5 C37.9,70.5 37,69.6 37,68.5 C37,67.4 37.9,66.5 39,66.5 Z" />
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M65.5,66.5 L71,66.5 C72.1,66.5 73,67.4 73,68.5 C73,69.6 72.1,70.5 71,70.5 L65.5,70.5 C64.4,70.5 63.5,69.6 63.5,68.5 C63.5,67.4 64.4,66.5 65.5,66.5 Z" />
 </vector>

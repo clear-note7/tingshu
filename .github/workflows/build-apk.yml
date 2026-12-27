@@ -79,8 +79,8 @@ jobs:
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
           听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 全新深蓝星辉声波现代图标
-          - 顶级全精度离线双引擎配置：默认 Matcha+Vocos 22kHz 极速精准播音 + 全精度 Fanchen-C 187 音色多角色中文配音（淘汰 INT8 量化模型）
+          - 全新明亮薄荷绿/青蓝暖黄珊瑚红清新图标（无深暗色）
+          - 内置全精度凡尘多音色经构建期 F0 实测校准真实男女声，优选磁性播音男声置顶第 1 位；本机引擎检测到 Yunyi Multilingual 自动置顶第 1 位
           - 启动预热 + 首句 14 字极速切分 + 试听缓存，大幅消除点击播放等待时间
           - 修复声调错读：禁用神经网络自动变调失真 + 运行时词库生僻古字同音同调校准
           - 新增广播级人声母带后处理（均衡润色/响度归一/防破音）与 4 点三次样条高清重采样

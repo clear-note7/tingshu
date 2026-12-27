@@ -6,6 +6,13 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
+data class SherpaSpeakerProfile(
+    val sid: Int,
+    val gender: String,
+    val f0: Float,
+    val style: String
+)
+
 data class SherpaModelManifest(
     val subdir: String,
     val modelType: String,
@@ -20,7 +27,8 @@ data class SherpaModelManifest(
     val dictDir: String,
     val ruleFsts: String,
     val ruleFars: String,
-    val speakers: List<String>
+    val speakers: List<String>,
+    val speakerProfiles: List<SherpaSpeakerProfile> = emptyList()
 )
 
 data class SherpaSpeakerOption(
@@ -225,7 +233,7 @@ class SherpaTtsEngine(private val context: Context) {
 
             // Pre-warm ONNX Runtime graph immediately so user's first play click is instant!
             try {
-                generateRawInternal("你好。", defaultFemaleSid, 1.0f)
+                generateRawInternal("你好。", speakerOptions.firstOrNull()?.sid ?: defaultMaleSid, 1.0f)
             } catch (_: Throwable) {}
 
             Result.success(chosen)
@@ -354,26 +362,40 @@ class SherpaTtsEngine(private val context: Context) {
         return chars
     }
 
+    private var lastDialogueWasFemale = false
+
     fun resolveMultiRoleSid(segmentText: String, previousContext: String): Pair<Int, String> {
         val trimmed = segmentText.trim()
-        val isDialogue = trimmed.startsWith("“") || trimmed.startsWith("\"") ||
-            trimmed.startsWith("「") || trimmed.startsWith("『") ||
-            trimmed.contains("“") || trimmed.contains("「")
+        val startsWithQuote = trimmed.startsWith("“") || trimmed.startsWith("\"") ||
+            trimmed.startsWith("「") || trimmed.startsWith("『")
+        val quoteStartIdx = listOf(trimmed.indexOf('“'), trimmed.indexOf('「'), trimmed.indexOf('『'))
+            .filter { it >= 0 }.minOrNull() ?: -1
+        val isDialogue = startsWithQuote || (quoteStartIdx in 0..4)
 
         if (!isDialogue) {
             return Pair(defaultNarratorSid, "旁白")
         }
-        val probe = "$previousContext $trimmed"
-        val femaleCue = Regex("她|少女|女孩|女子|小姐|姑娘|夫人|母亲|妈妈|姐姐|妹妹|女声|娇声|轻声道")
-        val maleCue = Regex("他|少年|男孩|男子|先生|大叔|老者|父亲|爸爸|哥哥|弟弟|汉子|沉声道|喝道")
-        val fHit = femaleCue.containsMatchIn(probe)
-        val mHit = maleCue.containsMatchIn(probe)
 
-        return when {
-            fHit && !mHit -> Pair(defaultFemaleSid, "女角对话")
-            mHit && !fHit -> Pair(defaultMaleSid, "男角对话")
-            trimmed.length % 2 == 0 -> Pair(defaultFemaleSid, "角色女声")
-            else -> Pair(defaultMaleSid, "角色男声")
+        val prefixBeforeQuote = if (quoteStartIdx > 0) trimmed.substring(0, quoteStartIdx) else ""
+        val attributionWindow = (previousContext.takeLast(32) + " " + prefixBeforeQuote).trim()
+
+        val femaleCue = Regex("她|少女|女孩|女子|小姐|姑娘|夫人|母亲|妈妈|姐姐|妹妹|女声|娇声|轻声道|柔声|笑着问|娘亲|师姐|师妹|皇后|公主")
+        val maleCue = Regex("他|少年|男孩|男子|先生|大叔|老者|父亲|爸爸|哥哥|弟弟|汉子|沉声道|喝道|冷哼|师兄|师弟|将军|陛下|大爷|小伙")
+
+        val lastFemalePos = femaleCue.findAll(attributionWindow).lastOrNull()?.range?.last ?: -1
+        val lastMalePos = maleCue.findAll(attributionWindow).lastOrNull()?.range?.last ?: -1
+
+        val pickFemale = when {
+            lastFemalePos > lastMalePos -> true
+            lastMalePos > lastFemalePos -> false
+            else -> !lastDialogueWasFemale
+        }
+        lastDialogueWasFemale = pickFemale
+
+        return if (pickFemale) {
+            Pair(defaultFemaleSid, "女角对话")
+        } else {
+            Pair(defaultMaleSid, "男角对话")
         }
     }
 
@@ -545,6 +567,21 @@ class SherpaTtsEngine(private val context: Context) {
                 spkList.add(arr.optString(i))
             }
         }
+        val profiles = mutableListOf<SherpaSpeakerProfile>()
+        val profArr = obj.optJSONArray("speakerProfiles")
+        if (profArr != null) {
+            for (i in 0 until profArr.length()) {
+                val pObj = profArr.optJSONObject(i) ?: continue
+                profiles.add(
+                    SherpaSpeakerProfile(
+                        sid = pObj.optInt("sid", 0),
+                        gender = pObj.optString("gender", "N"),
+                        f0 = pObj.optDouble("f0", 0.0).toFloat(),
+                        style = pObj.optString("style", "")
+                    )
+                )
+            }
+        }
         return SherpaModelManifest(
             subdir = obj.optString("subdir", ""),
             modelType = obj.optString("modelType", "vits"),
@@ -559,7 +596,8 @@ class SherpaTtsEngine(private val context: Context) {
             dictDir = obj.optString("dictDir", ""),
             ruleFsts = obj.optString("ruleFsts", ""),
             ruleFars = obj.optString("ruleFars", ""),
-            speakers = spkList
+            speakers = spkList,
+            speakerProfiles = profiles
         )
     }
 
@@ -574,7 +612,7 @@ class SherpaTtsEngine(private val context: Context) {
         if (m.modelType == "matcha" && count == 1) {
             result.add(
                 SherpaSpeakerOption(
-                    displayName = formatSpeakerLabel(0, "女声", "标准情感播音 · Matcha+Vocos 22kHz"),
+                    displayName = formatSpeakerLabel(0, "女声", "标准播音 · Matcha+Vocos 22kHz"),
                     sid = 0,
                     isFemale = true,
                     isMale = false
@@ -603,13 +641,69 @@ class SherpaTtsEngine(private val context: Context) {
             return result
         }
 
-        // Multi-speaker FP32 Chinese model (e.g. Fanchen-C 187 speakers)
-        result.add(SherpaSpeakerOption("多角色 · 情感旁白+男女对话 · $shortTag", 0, false, false, true))
+        // Use 100% acoustically verified speakerProfiles (real F0 gender & clarity ranking) when present!
+        val validProfiles = m.speakerProfiles.filter { it.sid in 0 until count }
+        if (validProfiles.isNotEmpty()) {
+            val firstOpt = validProfiles.first()
+            val firstGenderLabel = when (firstOpt.gender) {
+                "M" -> "男声"
+                "F" -> "女声"
+                else -> "中性"
+            }
+            val firstTag = if (firstOpt.style.isNotBlank()) "${firstOpt.style} · $shortTag" else shortTag
+            result.add(
+                SherpaSpeakerOption(
+                    displayName = formatSpeakerLabel(firstOpt.sid, firstGenderLabel, firstTag),
+                    sid = firstOpt.sid,
+                    isFemale = firstOpt.gender == "F",
+                    isMale = firstOpt.gender == "M"
+                )
+            )
+
+            val hasBothGenders = validProfiles.any { it.gender == "M" } && validProfiles.any { it.gender == "F" }
+            if (hasBothGenders) {
+                result.add(
+                    SherpaSpeakerOption(
+                        displayName = "多角色 · 实测真男女对话 · $shortTag",
+                        sid = firstOpt.sid,
+                        isFemale = false,
+                        isMale = false,
+                        isMultiRole = true
+                    )
+                )
+            }
+
+            for (p in validProfiles.drop(1)) {
+                val gLabel = when (p.gender) {
+                    "M" -> "男声"
+                    "F" -> "女声"
+                    else -> "中性"
+                }
+                val tag = if (p.style.isNotBlank()) "${p.style} · $shortTag" else shortTag
+                result.add(
+                    SherpaSpeakerOption(
+                        displayName = formatSpeakerLabel(p.sid, gLabel, tag),
+                        sid = p.sid,
+                        isFemale = p.gender == "F",
+                        isMale = p.gender == "M"
+                    )
+                )
+            }
+            return result
+        }
+
+        // Honest fallback when F0 metadata wasn't generated: never fabricate fake sid%2 gender labels!
+        result.add(SherpaSpeakerOption("多角色 · 自动切换音色 · $shortTag", 0, false, false, true))
         val showCount = minOf(count, 100)
         for (sid in 0 until showCount) {
-            val isF = sid % 2 == 0
-            val g = if (isF) "女声" else "男声"
-            result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, g, shortTag), sid, isF, !isF))
+            result.add(
+                SherpaSpeakerOption(
+                    displayName = formatSpeakerLabel(sid, "音色", shortTag),
+                    sid = sid,
+                    isFemale = false,
+                    isMale = false
+                )
+            )
         }
         return result
     }
@@ -617,9 +711,15 @@ class SherpaTtsEngine(private val context: Context) {
     private fun pickDefaultRoleSids(options: List<SherpaSpeakerOption>) {
         val females = options.filter { it.isFemale && !it.isMultiRole }
         val males = options.filter { it.isMale && !it.isMultiRole }
-        defaultFemaleSid = females.firstOrNull()?.sid ?: 0
-        defaultMaleSid = males.firstOrNull()?.sid ?: (if (numSpeakers > 1) 1 else 0)
-        defaultNarratorSid = females.getOrNull(1)?.sid ?: defaultFemaleSid
+        val singles = options.filter { !it.isMultiRole }
+
+        defaultMaleSid = males.firstOrNull()?.sid ?: singles.firstOrNull()?.sid ?: 0
+        defaultFemaleSid = females.firstOrNull()?.sid
+            ?: singles.firstOrNull { it.sid != defaultMaleSid }?.sid
+            ?: defaultMaleSid
+        defaultNarratorSid = males.getOrNull(1)?.sid
+            ?: females.getOrNull(1)?.sid
+            ?: defaultMaleSid
     }
 
     private fun copyAssetDir(am: AssetManager, assetPath: String, outDir: File) {

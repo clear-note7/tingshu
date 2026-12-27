@@ -43,9 +43,40 @@ object VoiceProfileManager {
 
     const val ENGINE_SHERPA_PREFIX = "__SHERPA_MODEL__:"
 
-    /**
-     * 发现手机上真实可用的本地离线 TTS 引擎（内置 Sherpa-ONNX 排第一，随后是 MultiTTS / 系统引擎等）
-     */
+    private var lastAndroidDialogueFemale = false
+
+    // Strict non-overlapping gender detection (fixes bug where "female" matched "male" & "woman" matched "man"!)
+    private val FEMALE_WORD_REGEX = Regex("(^|[^a-z])(female|woman|girl|lady|f)([^a-z]|$)")
+    private val MALE_WORD_REGEX = Regex("(^|[^a-z])(male|man|boy|gentleman|m)([^a-z]|$)")
+
+    private val KNOWN_FEMALE_NAMES = listOf(
+        "xiaoxiao", "xiaoyi", "xiaolu", "xiaobei", "xiaoni", "xiaochen",
+        "xiaohan", "xiaomeng", "xiaomo", "xiaoqiu", "xiaorui", "xiaoshuang",
+        "xiaoxuan", "xiaoyan", "xiaoyou", "xiaozhen", "xiao", "小露", "晓晓", "晓伊", "女"
+    )
+    private val KNOWN_MALE_NAMES = listOf(
+        "yunyi", "yunxi", "yunjian", "yunyang", "yunze", "yunhao", "yunfeng",
+        "yunjie", "yunxia", "tianming", "云逸", "云希", "云健", "云扬", "天明", "男"
+    )
+
+    fun detectVoiceGender(voiceName: String): VoiceGender {
+        val lower = voiceName.lowercase(Locale.US)
+        if (KNOWN_FEMALE_NAMES.any { lower.contains(it) } || FEMALE_WORD_REGEX.containsMatchIn(lower)) {
+            if (!KNOWN_MALE_NAMES.any { lower.contains(it) }) {
+                return VoiceGender.FEMALE
+            }
+        }
+        if (KNOWN_MALE_NAMES.any { lower.contains(it) } || MALE_WORD_REGEX.containsMatchIn(lower)) {
+            return VoiceGender.MALE
+        }
+        return VoiceGender.NEUTRAL
+    }
+
+    fun isYunyiVoice(voiceName: String): Boolean {
+        val lower = voiceName.lowercase(Locale.US)
+        return lower.contains("yunyi") || lower.contains("云逸")
+    }
+
     fun discoverEngineChoices(
         tts: TextToSpeech?,
         bundledModels: List<SherpaModelManifest>
@@ -81,18 +112,41 @@ object VoiceProfileManager {
         return try {
             tts.voices
                 ?.filter { !it.isNetworkConnectionRequired }
-                ?.sortedByDescending { it.quality }
+                ?.sortedWith(
+                    compareByDescending<Voice> { isYunyiVoice(it.name) }
+                        .thenByDescending { it.quality }
+                )
                 ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }
     }
 
-    /**
-     * 针对外部/系统 TTS 引擎（如 MultiTTS），绝不伪造假音色，只列出「原声直通」+ 真实枚举到的本机离线音色
-     */
     fun buildRealAndroidTtsPresets(tts: TextToSpeech): List<VoicePreset> {
         val list = mutableListOf<VoicePreset>()
+
+        val offlineVoices = getOfflineVoices(tts)
+            .filter { v ->
+                val lang = v.locale?.language.orEmpty()
+                lang == "zh" || lang == "en" || lang == "ja"
+            }
+            .take(60)
+
+        // Pin real Yunyi Multilingual / Yunyi to #1 if installed in the selected local engine!
+        val yunyiVoices = offlineVoices.filter { isYunyiVoice(it.name) }
+        for (v in yunyiVoices) {
+            val shortName = v.name.substringAfterLast('#').ifBlank { v.name }
+            val localeTag = v.locale?.toLanguageTag().orEmpty()
+            list.add(
+                VoicePreset(
+                    displayName = "ID $shortName · 男声 · Yunyi Multilingual · $localeTag",
+                    locale = v.locale ?: Locale.SIMPLIFIED_CHINESE,
+                    gender = VoiceGender.MALE,
+                    directVoiceName = v.name
+                )
+            )
+        }
+
         list.add(
             VoicePreset(
                 displayName = "引擎原声直通（保留 MultiTTS/系统原配音色）",
@@ -102,32 +156,27 @@ object VoiceProfileManager {
         )
         list.add(
             VoicePreset(
-                displayName = "多角色智能配音（调用本机男女离线音色）",
+                displayName = "多角色 · 本机真男女对话",
                 locale = Locale.SIMPLIFIED_CHINESE,
                 isMultiRole = true
             )
         )
 
-        val offlineVoices = getOfflineVoices(tts)
-            .filter { v ->
-                val lang = v.locale?.language.orEmpty()
-                lang == "zh" || lang == "en" || lang == "ja"
-            }
-            .take(50)
-
         for (v in offlineVoices) {
+            if (isYunyiVoice(v.name)) continue
             val shortName = v.name.substringAfterLast('#').ifBlank { v.name }
             val localeTag = v.locale?.toLanguageTag().orEmpty()
-            val lowerName = v.name.lowercase(Locale.US)
-            val genderTag = when {
-                lowerName.contains("female") || lowerName.contains("woman") || lowerName.contains("girl") || lowerName.contains("xiaoxiao") || lowerName.contains("xiaolu") -> "女声"
-                lowerName.contains("male") || lowerName.contains("man") || lowerName.contains("boy") || lowerName.contains("yunxi") || lowerName.contains("yunjian") -> "男声"
-                else -> "中性"
+            val detected = detectVoiceGender(v.name)
+            val genderTag = when (detected) {
+                VoiceGender.FEMALE -> "女声"
+                VoiceGender.MALE -> "男声"
+                VoiceGender.NEUTRAL -> "中性"
             }
             list.add(
                 VoicePreset(
                     displayName = "ID $shortName · $genderTag · $localeTag",
                     locale = v.locale ?: Locale.SIMPLIFIED_CHINESE,
+                    gender = detected,
                     directVoiceName = v.name
                 )
             )
@@ -161,7 +210,6 @@ object VoiceProfileManager {
             if (!preserveNeuralTones) pPitch -= 0.03f * intensity
         }
         val finalRate = (userRate + emotion.rateDelta * intensity + pRate).coerceIn(0.5f, 2.2f)
-        // For neural TTS models, keep pitch faithful to userPitch so Mandarin 4-tones are NEVER warped!
         val finalPitch = if (preserveNeuralTones) {
             userPitch.coerceIn(0.5f, 1.8f)
         } else {
@@ -188,23 +236,22 @@ object VoiceProfileManager {
         }
         val pool = if (langMatches.isNotEmpty()) langMatches else offline
 
-        val maleHints = listOf("male", "man", "boy", "yunxi", "yunjian", "yunyang", "男", "-m-", "_m_")
-        val femaleHints = listOf("female", "woman", "girl", "xiaoxiao", "xiaoyi", "xiaolu", "女", "-f-", "_f_")
-
         var best: Voice? = null
         var bestScore = Int.MIN_VALUE
         for (v in pool) {
-            val lower = v.name.lowercase(Locale.US)
+            val detected = detectVoiceGender(v.name)
             var score = v.quality / 100
             if (v.locale == locale) score += 10
+            if (gender == VoiceGender.MALE && isYunyiVoice(v.name)) score += 30
+
             when (gender) {
                 VoiceGender.MALE -> {
-                    if (maleHints.any { lower.contains(it) }) score += 20
-                    if (femaleHints.any { lower.contains(it) }) score -= 10
+                    if (detected == VoiceGender.MALE) score += 25
+                    if (detected == VoiceGender.FEMALE) score -= 25
                 }
                 VoiceGender.FEMALE -> {
-                    if (femaleHints.any { lower.contains(it) }) score += 20
-                    if (maleHints.any { lower.contains(it) }) score -= 10
+                    if (detected == VoiceGender.FEMALE) score += 25
+                    if (detected == VoiceGender.MALE) score -= 25
                 }
                 VoiceGender.NEUTRAL -> {}
             }
@@ -229,7 +276,6 @@ object VoiceProfileManager {
         val (rate, pitch) = computeEmotionProsody(emotion, emotionIntensity, userRate, userPitch, segmentText)
 
         if (preset.isPassthrough) {
-            // Pure passthrough: never override engine's own configured voice (e.g. MultiTTS Xiaolu)
             return ResolvedSpeakParams(
                 voice = null,
                 locale = preset.locale,
@@ -243,23 +289,29 @@ object VoiceProfileManager {
         var roleLabel = preset.displayName
         if (preset.isMultiRole) {
             val trimmed = segmentText.trim()
-            val isDialogue = trimmed.startsWith("“") || trimmed.startsWith("\"") ||
-                trimmed.startsWith("「") || trimmed.startsWith("『") ||
-                trimmed.contains("“") || trimmed.contains("「")
+            val startsWithQuote = trimmed.startsWith("“") || trimmed.startsWith("\"") ||
+                trimmed.startsWith("「") || trimmed.startsWith("『")
+            val quoteStartIdx = listOf(trimmed.indexOf('“'), trimmed.indexOf('「'), trimmed.indexOf('『'))
+                .filter { it >= 0 }.minOrNull() ?: -1
+            val isDialogue = startsWithQuote || (quoteStartIdx in 0..4)
+
             if (isDialogue) {
-                val probe = "$previousContext $trimmed"
-                val femaleCue = Regex("她|少女|女孩|女子|小姐|姑娘|夫人|母亲|妈妈|姐姐|妹妹|女声|娇声|轻声道")
-                val maleCue = Regex("他|少年|男孩|男子|先生|大叔|老者|父亲|爸爸|哥哥|弟弟|汉子|沉声道|喝道")
-                val fHit = femaleCue.containsMatchIn(probe)
-                val mHit = maleCue.containsMatchIn(probe)
-                effectiveGender = when {
-                    fHit && !mHit -> VoiceGender.FEMALE
-                    mHit && !fHit -> VoiceGender.MALE
-                    trimmed.length % 2 == 0 -> VoiceGender.FEMALE
-                    else -> VoiceGender.MALE
+                val prefixBeforeQuote = if (quoteStartIdx > 0) trimmed.substring(0, quoteStartIdx) else ""
+                val attributionWindow = (previousContext.takeLast(32) + " " + prefixBeforeQuote).trim()
+                val femaleCue = Regex("她|少女|女孩|女子|小姐|姑娘|夫人|母亲|妈妈|姐姐|妹妹|女声|娇声|轻声道|柔声|娘亲|师姐|师妹")
+                val maleCue = Regex("他|少年|男孩|男子|先生|大叔|老者|父亲|爸爸|哥哥|弟弟|汉子|沉声道|喝道|冷哼|师兄|师弟|将军|陛下")
+                val lastF = femaleCue.findAll(attributionWindow).lastOrNull()?.range?.last ?: -1
+                val lastM = maleCue.findAll(attributionWindow).lastOrNull()?.range?.last ?: -1
+                val pickFemale = when {
+                    lastF > lastM -> true
+                    lastM > lastF -> false
+                    else -> !lastAndroidDialogueFemale
                 }
-                roleLabel = if (effectiveGender == VoiceGender.FEMALE) "女角对话" else "男角对话"
+                lastAndroidDialogueFemale = pickFemale
+                effectiveGender = if (pickFemale) VoiceGender.FEMALE else VoiceGender.MALE
+                roleLabel = if (pickFemale) "女角对话" else "男角对话"
             } else {
+                effectiveGender = VoiceGender.NEUTRAL
                 roleLabel = "旁白"
             }
         }
