@@ -40,7 +40,6 @@ jobs:
           python3 scripts/fetch_sherpa_assets.py
           ls -lh app/libs/sherpa-onnx.aar
           ls -lh app/src/main/assets/sherpa_tts_model/
-          ls -lh app/src/main/assets/sherpa_asr_model/
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -80,7 +79,7 @@ jobs:
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
           播音听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 彻底修复音频转文字问题：内置 SenseVoice 离线语音识别模型，支持 M4A/MP3/WAV 长音频离线流式分段转写与离线麦克风听写（彻底解决客户端状态重置报错）
+          - 修复音色下拉框遮挡「ID · 音色」问题（下拉框固定在下方展开并完整显示）；去掉音色名中多余的「臻选情感」四字并保留全部原有音色；优化 VITS 清晰度参数、换行断句与高频多音字校准以修复普通话不标准
           - 删除发干的 Baker 与 175 个劣质平淡音色；升级 44.1kHz CD 级 MeloTTS 情感播音 + 臻选 Top12 情感男女多音色 + 情感电台母带润色
           - 启动预热 + 首句 14 字极速切分 + 试听缓存，大幅消除点击播放等待时间
           - 修复声调错读：禁用神经网络自动变调失真 + 运行时词库生僻古字同音同调校准

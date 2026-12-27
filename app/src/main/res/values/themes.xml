@@ -7,4 +7,8 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">@color/surface_card</item>
     </style>
+    <style name="ThemeOverlay.ShengZhi.SpinnerBelow" parent="">
+        <item name="overlapAnchor">false</item>
+        <item name="android:overlapAnchor">false</item>
+    </style>
 </resources>

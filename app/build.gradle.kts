@@ -13,8 +13,8 @@ android {
         targetSdk = 34
         // 版本升级规则：保持 applicationId 和 keystore/shengzhi-release.jks 不变，
         // 递增 versionCode 与 versionName 即可直接覆盖安装。
-        versionCode = 10017
-        versionName = "1.0.17"
+        versionCode = 10016
+        versionName = "1.0.16"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

@@ -11,5 +11,4 @@
 .cxx
 /app/libs/*.aar
 /app/src/main/assets/sherpa_tts_model/
-/app/src/main/assets/sherpa_asr_model/
 !keystore/shengzhi-release.jks
