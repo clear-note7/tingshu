@@ -83,6 +83,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var spinnerEngine: Spinner
     private lateinit var spinnerEmotion: Spinner
     private lateinit var spinnerVoice: Spinner
+    private lateinit var btnPreviewVoice: TextView
+    private lateinit var btnRandomSample: TextView
     private lateinit var tvRate: TextView
     private lateinit var seekRate: SeekBar
     private lateinit var tvPitch: TextView
@@ -162,6 +164,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var speechPitch = 1.0f
     private var emotionIntensity = 0.5f
     private var selectedEmotion: EmotionStyle = EmotionStyle.NEUTRAL
+
+    // 5 段经典文言播音试听样段（支持随机切换试听）
+    private val previewSamples = listOf(
+        "潦水尽而寒潭清，烟光凝而暮山紫。俨骖騑于上路，访风景于崇阿。",
+        "晓雾将歇，猿鸟乱鸣；夕日欲颓，沉鳞竞跃。实是欲界之仙都，自康乐以来，未复有能与其奇者。",
+        "风烟俱净，天山共色。从流飘荡，任意东西。自富阳至桐庐一百许里，奇山异水，天下独绝。",
+        "白露暖空，素月流天。升清辉于霄汉，泻流光于山川。睹皓月之皎皎，感世事之悠悠。",
+        "清风徐来，水波不兴。举酒属客，诵明月之诗，歌窈窕之章。少焉，月出于东山之上。"
+    )
+    private var lastSampleIndex = -1
 
     private var engineChoices = listOf<Pair<String, String?>>()
     private var selectedEnginePackage: String? = null
@@ -346,6 +358,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         spinnerEngine = findViewById(R.id.spinnerEngine)
         spinnerEmotion = findViewById(R.id.spinnerEmotion)
         spinnerVoice = findViewById(R.id.spinnerVoice)
+        btnPreviewVoice = findViewById(R.id.btnPreviewVoice)
+        btnRandomSample = findViewById(R.id.btnRandomSample)
         tvRate = findViewById(R.id.tvRate)
         seekRate = findViewById(R.id.seekRate)
         tvPitch = findViewById(R.id.tvPitch)
@@ -482,9 +496,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.06"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.07"
         } catch (_: Exception) {
-            "1.0.06"
+            "1.0.07"
         }
         tvVersion.text = "v$ver"
     }
@@ -608,6 +622,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             }
         })
+
+        btnPreviewVoice.setOnClickListener {
+            playRandomPreview(forceNewSentence = false)
+        }
+
+        btnRandomSample.setOnClickListener {
+            playRandomPreview(forceNewSentence = true)
+        }
 
         btnSpeak.setOnClickListener {
             if (isSpeaking) {
@@ -1188,6 +1210,44 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val estInChunk = (elapsedSec * getEffectiveCharsPerSec()).toInt()
             .coerceIn(0, ttsActiveChunkLength)
         return (ttsActiveChunkStartOffset + estInChunk).coerceIn(0, fullLen)
+    }
+
+    private fun pickRandomPreviewSample(): String {
+        val candidates = previewSamples.indices.filter { it != lastSampleIndex }
+        val idx = if (candidates.isNotEmpty()) candidates.random() else 0
+        lastSampleIndex = idx
+        return previewSamples[idx]
+    }
+
+    private fun playRandomPreview(forceNewSentence: Boolean) {
+        if (!isActiveVoiceEngineReady()) {
+            toast("语音引擎正在加载，请稍候")
+            return
+        }
+        val sample = if (!forceNewSentence && lastSampleIndex in previewSamples.indices) {
+            previewSamples[lastSampleIndex]
+        } else {
+            pickRandomPreviewSample()
+        }
+        // Populate sample text into editor when empty or user explicitly clicks 换句
+        if (forceNewSentence || etContent.text.toString().trim().isEmpty()) {
+            resetSpeakingPosition()
+            etContent.setText(sample)
+            etContent.setSelection(0)
+        }
+        val voiceName = if (usingSherpaBuiltin) {
+            selectedSherpaSpeaker?.displayName ?: "内置音色"
+        } else {
+            selectedAndroidPreset.displayName
+        }
+        setStatus("正在试听「$voiceName」· $selectedSampleRate Hz / $selectedBitrateKbps kbps")
+        val chunks = listOf(IndexedSpeakChunk(0, sample.length, sample))
+        if (usingSherpaBuiltin) {
+            startSpeakingSherpa(sample, chunks)
+        } else {
+            val engine = tts ?: return
+            startSpeakingAndroidTts(engine, sample, chunks)
+        }
     }
 
     private fun startSpeaking(fromOffset: Int? = null) {

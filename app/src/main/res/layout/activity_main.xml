@@ -42,7 +42,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="7dp"
             android:paddingBottom="2dp"
-            android:text="v1.0.06"
+            android:text="v1.0.07"
             android:textColor="@color/brand_dark"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -217,7 +217,7 @@
                 android:layout_weight="0.95" />
         </LinearLayout>
 
-        <!-- Voice Selector (Open-source / Multi-role / Xiaolu / Doubao / MultiTTS / Fanqie offline presets + local voices) -->
+        <!-- Voice Selector + Microsoft-style Preview Audition Button -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -238,6 +238,34 @@
                 android:layout_height="30dp"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/btnPreviewVoice"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_primary_btn"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="🔊 试听"
+                android:textColor="@color/white"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnRandomSample"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_pill_btn"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="换句"
+                android:textColor="@color/brand_dark"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- Speed & Pitch Sliders -->
