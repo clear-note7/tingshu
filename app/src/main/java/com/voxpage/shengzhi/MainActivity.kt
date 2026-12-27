@@ -494,9 +494,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.09"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.10"
         } catch (_: Exception) {
-            "1.0.09"
+            "1.0.10"
         }
         tvVersion.text = "v$ver"
     }
@@ -1162,8 +1162,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             var splitEnd = hardEnd
 
             if (hardEnd < len) {
+                val minSentenceBreak = if (chunks.isEmpty()) 6 else 12
+                val minCommaBreak = if (chunks.isEmpty()) 6 else 16
                 var bestBreak = -1
-                for (i in hardEnd - 1 downTo cursor + 12) {
+                for (i in hardEnd - 1 downTo cursor + minSentenceBreak) {
                     val ch = fullText[i]
                     if (ch == '。' || ch == '！' || ch == '？' || ch == '；' || ch == '\n' ||
                         ch == '.' || ch == '!' || ch == '?' || ch == ';'
@@ -1173,9 +1175,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 if (bestBreak == -1) {
-                    for (i in hardEnd - 1 downTo cursor + 22) {
+                    for (i in hardEnd - 1 downTo cursor + minCommaBreak) {
                         val ch = fullText[i]
                         if (ch == '，' || ch == ',' || ch == '、' || ch == ' ') {
+                            bestBreak = i + 1
+                            break
+                        }
+                    }
+                }
+                // Avoid chopping right before a sentence end (leaving a 1-4 char orphan fragment)
+                if (bestBreak == -1) {
+                    val lookAheadEnd = minOf(hardEnd + 8, len)
+                    for (i in hardEnd until lookAheadEnd) {
+                        val ch = fullText[i]
+                        if (ch == '。' || ch == '！' || ch == '？' || ch == '；' || ch == '，' || ch == '\n') {
                             bestBreak = i + 1
                             break
                         }

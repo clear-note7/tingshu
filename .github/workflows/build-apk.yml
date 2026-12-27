@@ -75,7 +75,7 @@ jobs:
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
           听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 试听台词已全部替换为 3 段新经典古文（支持「🔊 试听 / 换句」随机播音试听）
+          - 更换全新暖色现代耳机+书本图标；升级 24kHz Kokoro v1.1-zh 情感播音多音色模型；修复短词/两字误读与断词问题
           - 支持真实男女多音色、多角色智能对话切换，并保留 MultiTTS / 系统本地引擎无篡改直通
           - 支持点击 TXT 任意位置播放、下滑长方形快滑条、暂停原位置续播、±5秒/±15秒跳转
           - 支持 44100/48000 Hz 采样率、128/192/256/320 kbps 比特率离线导出 WAV / M4A 及进度条百分比耗时

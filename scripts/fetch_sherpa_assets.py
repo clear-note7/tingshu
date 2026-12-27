@@ -146,13 +146,14 @@ def fetch_neural_model(assets_model_dir: Path):
     rel = http_get_json("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/tts-models")
     assets_by_name = {a["name"]: a for a in rel.get("assets", [])}
 
-    # Priority order: Fast lightweight VITS Chinese multi-speaker models first (5-8x faster on mobile CPU)
+    # Priority order: Studio-grade emotional Chinese multi-speaker neural models (24kHz Kokoro v1.1-zh int8 first!)
+    # Includes full jieba dict/, lexicon-zh.txt, and phone/date/number FSTs for accurate Chinese pronunciation.
     preferred = [
-        ("vits-icefall-zh-aishell3.tar.bz2", "vits", "vits-icefall-zh-aishell3"),
-        ("vits-melo-tts-zh_en.tar.bz2", "vits", "vits-melo-tts-zh_en"),
-        ("vits-zh-ll.tar.bz2", "vits", "vits-zh-ll"),
         ("kokoro-int8-multi-lang-v1_1.tar.bz2", "kokoro", "kokoro-int8-multi-lang-v1_1"),
         ("kokoro-int8-multi-lang-v1_0.tar.bz2", "kokoro", "kokoro-int8-multi-lang-v1_0"),
+        ("vits-melo-tts-zh_en.tar.bz2", "vits", "vits-melo-tts-zh_en"),
+        ("sherpa-onnx-vits-zh-ll.tar.bz2", "vits", "sherpa-onnx-vits-zh-ll"),
+        ("vits-zh-ll.tar.bz2", "vits", "vits-zh-ll"),
     ]
 
     chosen = None
@@ -218,10 +219,15 @@ def fetch_neural_model(assets_model_dir: Path):
     lexicon_files = ",".join(p.name for p in lexicon_candidates)
 
     fst_candidates = sorted(assets_model_dir.glob("*.fst"))
-    # Prefer phone-zh.fst, date-zh.fst, number-zh.fst order when present
-    fst_priority = {"phone-zh.fst": 0, "date-zh.fst": 1, "number-zh.fst": 2, "phone.fst": 0, "date.fst": 1, "number.fst": 2}
+    # Prefer phone-zh.fst, date-zh.fst, number-zh.fst, new_heteronym.fst order when present
+    fst_priority = {
+        "phone-zh.fst": 0, "date-zh.fst": 1, "number-zh.fst": 2, "new_heteronym.fst": 3,
+        "phone.fst": 0, "date.fst": 1, "number.fst": 2,
+    }
     fst_candidates.sort(key=lambda p: (fst_priority.get(p.name, 99), p.name))
     rule_fsts = ",".join(p.name for p in fst_candidates)
+    far_candidates = sorted(assets_model_dir.glob("*.far"))
+    rule_fars = ",".join(p.name for p in far_candidates)
 
     # Prune any empty directories inside assets/sherpa_tts_model
     for d in sorted(assets_model_dir.rglob("*"), reverse=True):
@@ -248,15 +254,15 @@ def fetch_neural_model(assets_model_dir: Path):
         "modelType": model_type,
         "modelId": model_id,
         "displayName": (
-            "内置极速 VITS · AISHELL-3 中文多音色 (纯离线)"
-            if "aishell3" in model_id
+            "内置高音质情感播音 · Kokoro v1.1 真人多音色 (纯离线)"
+            if "v1_1" in model_id
             else (
-                "内置极速 VITS · MeloTTS 中英多音色 (纯离线)"
-                if "melo" in model_id
+                "内置高音质情感播音 · Kokoro v1.0 真人多音色 (纯离线)"
+                if model_type == "kokoro"
                 else (
-                    "内置神经网络 · Kokoro v1.1 真人多音色 (纯离线)"
-                    if "v1_1" in model_id
-                    else f"内置神经网络 · {model_id} (纯离线)"
+                    "内置高清 44kHz · MeloTTS 播音女声 (纯离线)"
+                    if "melo" in model_id
+                    else f"内置情感神经网络 · {model_id} (纯离线)"
                 )
             )
         ),
@@ -267,6 +273,7 @@ def fetch_neural_model(assets_model_dir: Path):
         "dataDir": data_dir,
         "dictDir": dict_dir,
         "ruleFsts": rule_fsts,
+        "ruleFars": rule_fars,
         "speakers": speakers,
     }
     (assets_model_dir / "model_manifest.json").write_text(

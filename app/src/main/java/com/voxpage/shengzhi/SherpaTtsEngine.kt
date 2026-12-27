@@ -17,6 +17,7 @@ data class SherpaModelManifest(
     val dataDir: String,
     val dictDir: String,
     val ruleFsts: String,
+    val ruleFars: String = "",
     val speakers: List<String>
 )
 
@@ -121,8 +122,38 @@ class SherpaTtsEngine(private val context: Context) {
         }
     }
 
+    private fun normalizeTextForAccuratePronunciation(raw: String): String {
+        // Strip zero-width & control characters that confuse Chinese G2P / jieba tokenization
+        var s = raw
+            .replace(Regex("[\\u200B-\\u200F\\uFEFF\\u00AD]"), "")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace(Regex("[ \\t]+"), " ")
+            .trim()
+        if (s.isEmpty()) return ""
+
+        val hasChinese = s.any { it in '\u4E00'..'\u9FFF' }
+        if (hasChinese) {
+            // Normalize ASCII punctuation in Chinese text so prosody & tone sandhi behave accurately
+            s = s
+                .replace(',', '，')
+                .replace(';', '；')
+                .replace('!', '！')
+                .replace('?', '？')
+                .replace(':', '：')
+            // Stabilize very short inputs (e.g. 1-6 Chinese chars without ending punctuation)
+            // so the neural duration predictor never clips or misreads the last character
+            val lastChar = s.last()
+            val hasEndPunct = lastChar in charArrayOf('。', '！', '？', '；', '，', '.', '!', '?', ';', '…')
+            if (!hasEndPunct) {
+                s = "$s。"
+            }
+        }
+        return s
+    }
+
     fun generate(text: String, sid: Int, speed: Float): SherpaGeneratedAudio {
-        val cleanText = text.trim()
+        val cleanText = normalizeTextForAccuratePronunciation(text)
         if (cleanText.isEmpty()) {
             return SherpaGeneratedAudio(FloatArray(0), sampleRate)
         }
@@ -208,6 +239,10 @@ class SherpaTtsEngine(private val context: Context) {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .joinToString(",") { File(modelDir, it).absolutePath }
+        val farPaths = m.ruleFars.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(",") { File(modelDir, it).absolutePath }
 
         if (m.modelType == "kokoro") {
             val kokoroCls = Class.forName("$pkg.OfflineTtsKokoroModelConfig")
@@ -235,13 +270,14 @@ class SherpaTtsEngine(private val context: Context) {
             setProp(modelCfg, "vits", vitsCfg)
         }
 
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         setProp(modelCfg, "numThreads", threads)
         setProp(modelCfg, "debug", false)
         setProp(modelCfg, "provider", "cpu")
 
         setProp(ttsCfg, "model", modelCfg)
         if (fstPaths.isNotEmpty()) setProp(ttsCfg, "ruleFsts", fstPaths)
+        if (farPaths.isNotEmpty()) setProp(ttsCfg, "ruleFars", farPaths)
         setProp(ttsCfg, "maxNumSentences", 1)
 
         val ctor = ttsCls.getConstructor(AssetManager::class.java, cfgCls)
@@ -330,18 +366,49 @@ class SherpaTtsEngine(private val context: Context) {
             dataDir = obj.optString("dataDir", ""),
             dictDir = obj.optString("dictDir", ""),
             ruleFsts = obj.optString("ruleFsts", ""),
+            ruleFars = obj.optString("ruleFars", ""),
             speakers = spkList
         )
     }
 
     private fun formatSpeakerLabel(sid: Int, gender: String, tag: String): String {
-        val cleanTag = tag.trim().ifEmpty { "VITS" }
+        val cleanTag = tag.trim().ifEmpty { "Kokoro" }
         return "ID $sid · $gender · $cleanTag"
     }
 
     private fun buildSpeakerOptions(m: SherpaModelManifest, count: Int): List<SherpaSpeakerOption> {
         val result = mutableListOf<SherpaSpeakerOption>()
-        val tag = m.modelId.uppercase().ifBlank { "VVTTC" }
+        val shortTag = when {
+            m.modelType == "kokoro" -> "Kokoro"
+            m.modelId.contains("melo", true) -> "MeloTTS"
+            else -> m.modelId.uppercase().ifBlank { "VITS" }
+        }
+
+        // Emotional narrator style annotations for flagship Kokoro v1.1-zh voices
+        val styleHints = mapOf(
+            "zf_001" to "温润情感博主",
+            "zf_002" to "知性深夜电台",
+            "zf_003" to "清甜故事女声",
+            "zf_004" to "温柔治愈旁白",
+            "zf_005" to "柔和叙事女声",
+            "zf_006" to "大方播音女声",
+            "zf_007" to "细腻散文女声",
+            "zf_008" to "灵动解说女声",
+            "zm_009" to "磁性情感男声",
+            "zm_010" to "沉稳深夜电台",
+            "zm_011" to "浑厚有声书男声",
+            "zm_012" to "温暖青年男声",
+            "zm_013" to "儒雅叙事男声",
+            "zm_014" to "清朗播音男声",
+            "zf_xiaoxiao" to "温润情感博主",
+            "zf_xiaoyi" to "灵动故事女声",
+            "zf_xiaobei" to "知性深夜电台",
+            "zf_xiaoni" to "温柔治愈旁白",
+            "zm_yunxi" to "温暖青年男声",
+            "zm_yunjian" to "浑厚有声书男声",
+            "zm_yunyang" to "磁性情感男声",
+            "zm_yunxia" to "清朗少年男声"
+        )
 
         if (m.modelType == "kokoro" && m.speakers.isNotEmpty()) {
             val zhFemale = mutableListOf<SherpaSpeakerOption>()
@@ -350,21 +417,22 @@ class SherpaTtsEngine(private val context: Context) {
 
             for (sid in 0 until minOf(count, m.speakers.size)) {
                 val raw = m.speakers[sid]
+                val style = styleHints[raw]
                 when {
                     raw.startsWith("zf_") -> {
-                        val name = raw.removePrefix("zf_")
+                        val suffix = if (style != null) "$style · $shortTag" else "${raw.removePrefix("zf_")} · $shortTag"
                         zhFemale.add(
                             SherpaSpeakerOption(
-                                formatSpeakerLabel(sid, "女声", "$name · $tag"),
+                                formatSpeakerLabel(sid, "女声", suffix),
                                 sid, isFemale = true, isMale = false
                             )
                         )
                     }
                     raw.startsWith("zm_") -> {
-                        val name = raw.removePrefix("zm_")
+                        val suffix = if (style != null) "$style · $shortTag" else "${raw.removePrefix("zm_")} · $shortTag"
                         zhMale.add(
                             SherpaSpeakerOption(
-                                formatSpeakerLabel(sid, "男声", "$name · $tag"),
+                                formatSpeakerLabel(sid, "男声", suffix),
                                 sid, isFemale = false, isMale = true
                             )
                         )
@@ -372,11 +440,11 @@ class SherpaTtsEngine(private val context: Context) {
                     else -> {
                         val isF = raw.startsWith("af_") || raw.startsWith("bf_")
                         val isM = raw.startsWith("am_") || raw.startsWith("bm_")
-                        val gLabel = if (isF) "女声" else if (isM) "男声" else "中性"
+                        val gLabel = if (isF) "英文女声" else if (isM) "英文男声" else "英文"
                         enOthers.add(
                             SherpaSpeakerOption(
-                                formatSpeakerLabel(sid, gLabel, "$raw · $tag"),
-                                sid, isFemale = isF, isMale = isM
+                                formatSpeakerLabel(sid, gLabel, "$raw · $shortTag"),
+                                sid, isFemale = false, isMale = false
                             )
                         )
                     }
@@ -387,7 +455,7 @@ class SherpaTtsEngine(private val context: Context) {
             if (zhFemale.isNotEmpty() && zhMale.isNotEmpty()) {
                 result.add(
                     SherpaSpeakerOption(
-                        displayName = "多角色 · 旁白+男女对话 · $tag",
+                        displayName = "多角色 · 情感旁白+男女对话 · $shortTag",
                         sid = defaultSid,
                         isFemale = false,
                         isMale = false,
@@ -395,44 +463,73 @@ class SherpaTtsEngine(private val context: Context) {
                     )
                 )
             }
-            val ordered = (zhFemale + zhMale + enOthers).sortedBy { it.sid }
-            result.addAll(ordered)
-            return result
-        }
-
-        if (m.modelType == "kokoro" && count == 53) {
-            result.add(SherpaSpeakerOption("多角色 · 旁白+男女对话 · $tag", 47, false, false, true))
-            val map53 = mapOf(
-                45 to "女声", 46 to "女声", 47 to "女声", 48 to "女声",
-                49 to "男声", 50 to "男声", 51 to "男声", 52 to "男声"
-            )
-            for (sid in map53.keys.sorted()) {
-                result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, map53.getValue(sid), tag), sid, map53[sid] == "女声", map53[sid] == "男声"))
-            }
+            // Chinese female & male voices FIRST (sorted by ID), English voices at the very bottom
+            result.addAll((zhFemale + zhMale).sortedBy { it.sid })
+            result.addAll(enOthers.sortedBy { it.sid })
             return result
         }
 
         if (m.modelType == "kokoro" && count == 103) {
-            result.add(SherpaSpeakerOption("多角色 · 旁白+男女对话 · $tag", 3, false, false, true))
+            result.add(SherpaSpeakerOption("多角色 · 情感旁白+男女对话 · $shortTag", 3, false, false, true))
+            val zhList = mutableListOf<SherpaSpeakerOption>()
+            val enList = mutableListOf<SherpaSpeakerOption>()
             for (sid in 0 until count) {
-                val g = when {
-                    sid in 3..57 -> "女声"
-                    sid in 58..102 -> "男声"
-                    else -> "女声"
+                when (sid) {
+                    in 3..57 -> {
+                        val hint = when (sid) {
+                            3 -> "温润情感博主 · $shortTag"
+                            4 -> "知性深夜电台 · $shortTag"
+                            5 -> "清甜故事女声 · $shortTag"
+                            6 -> "温柔治愈旁白 · $shortTag"
+                            else -> shortTag
+                        }
+                        zhList.add(SherpaSpeakerOption(formatSpeakerLabel(sid, "女声", hint), sid, true, false))
+                    }
+                    in 58..102 -> {
+                        val hint = when (sid) {
+                            58 -> "磁性情感男声 · $shortTag"
+                            59 -> "沉稳深夜电台 · $shortTag"
+                            60 -> "浑厚有声书男声 · $shortTag"
+                            61 -> "温暖青年男声 · $shortTag"
+                            else -> shortTag
+                        }
+                        zhList.add(SherpaSpeakerOption(formatSpeakerLabel(sid, "男声", hint), sid, false, true))
+                    }
+                    else -> enList.add(SherpaSpeakerOption(formatSpeakerLabel(sid, "英文女声", shortTag), sid, false, false))
                 }
-                result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, g, tag), sid, g == "女声", g == "男声"))
+            }
+            result.addAll(zhList)
+            result.addAll(enList)
+            return result
+        }
+
+        if (m.modelType == "kokoro" && count == 53) {
+            result.add(SherpaSpeakerOption("多角色 · 情感旁白+男女对话 · $shortTag", 47, false, false, true))
+            val map53 = mapOf(
+                45 to ("女声" to "知性深夜电台"),
+                46 to ("女声" to "温柔治愈旁白"),
+                47 to ("女声" to "温润情感博主"),
+                48 to ("女声" to "灵动故事女声"),
+                49 to ("男声" to "浑厚有声书男声"),
+                50 to ("男声" to "温暖青年男声"),
+                51 to ("男声" to "清朗少年男声"),
+                52 to ("男声" to "磁性情感男声")
+            )
+            for (sid in map53.keys.sorted()) {
+                val (g, h) = map53.getValue(sid)
+                result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, g, "$h · $shortTag"), sid, g == "女声", g == "男声"))
             }
             return result
         }
 
         if (count > 1) {
-            result.add(SherpaSpeakerOption("多角色 · 自动切换男女 · $tag", 0, false, false, true))
+            result.add(SherpaSpeakerOption("多角色 · 自动切换男女 · $shortTag", 0, false, false, true))
         }
         val showCount = minOf(count, 60)
         for (sid in 0 until showCount) {
             val isF = sid % 2 == 0
             val g = if (isF) "女声" else "男声"
-            result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, g, tag), sid, isF, !isF))
+            result.add(SherpaSpeakerOption(formatSpeakerLabel(sid, g, shortTag), sid, isF, !isF))
         }
         return result
     }
