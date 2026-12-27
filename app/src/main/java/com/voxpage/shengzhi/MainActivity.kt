@@ -475,9 +475,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.12"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.13"
         } catch (_: Exception) {
-            "1.0.12"
+            "1.0.13"
         }
         tvVersion.text = "v$ver"
     }

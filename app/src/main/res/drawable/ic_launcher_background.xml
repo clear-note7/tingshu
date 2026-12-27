@@ -6,36 +6,49 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Bright Fresh Mint-Green to Clear Sky-Cyan diagonal gradient (zero dark tones) -->
+    <!-- Light, airy eye-care spring green gradient (zero blue, zero dark tones) -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endColor="#06B6D4"
+                android:endColor="#6EE7B7"
                 android:endX="108"
                 android:endY="108"
-                android:startColor="#34D399"
+                android:startColor="#E4F9D8"
                 android:startX="0"
                 android:startY="0"
                 android:type="linear" />
         </aapt:attr>
     </path>
 
-    <!-- Warm sunny yellow-lime soft glow on upper-left -->
-    <path android:pathData="M24,4 A36,36 0 1,0 24,76 A36,36 0 1,0 24,4 Z">
+    <!-- Soft warm sunlit yellow-cream glow on upper-left -->
+    <path android:pathData="M18,0 A40,40 0 1,0 18,80 A40,40 0 1,0 18,0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:centerX="24"
-                android:centerY="24"
-                android:endColor="#00FEF08A"
-                android:gradientRadius="48"
-                android:startColor="#99FEF08A"
+                android:centerX="22"
+                android:centerY="22"
+                android:endColor="#00FEF9C3"
+                android:gradientRadius="52"
+                android:startColor="#B3FEF9C3"
                 android:type="radial" />
         </aapt:attr>
     </path>
 
-    <!-- Crisp aqua ribbon highlight across lower-right -->
+    <!-- Very gentle pastel coral-peach warmth in lower-left corner -->
+    <path android:pathData="M12,62 A34,34 0 1,0 12,130 A34,34 0 1,0 12,62 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="16"
+                android:centerY="96"
+                android:endColor="#00FECACA"
+                android:gradientRadius="42"
+                android:startColor="#55FECACA"
+                android:type="radial" />
+        </aapt:attr>
+    </path>
+
+    <!-- Soft silky pale-green wave ribbon across bottom -->
     <path
-        android:fillColor="#A5F3FC"
-        android:fillAlpha="0.28"
-        android:pathData="M0,84 Q54,66 108,78 L108,108 L0,108 Z" />
+        android:fillColor="#ECFDF5"
+        android:fillAlpha="0.42"
+        android:pathData="M0,80 Q54,64 108,76 L108,108 L0,108 Z" />
 </vector>

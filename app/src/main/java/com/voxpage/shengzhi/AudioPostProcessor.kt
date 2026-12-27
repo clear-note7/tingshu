@@ -9,11 +9,11 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * 广播级离线人声母带后处理：
- * 1. 去除直流偏移，防止段间爆音
- * 2. 75Hz 高通滤波（清理低频浑浊）+ 3.2kHz 人声明亮度微润色 + 高频柔顺平滑
- * 3. 目标响度归一化 + 柔和饱和限幅（不破音、饱满贴耳）
- * 4. 8ms 淡入 / 12ms 淡出，消除切段咔哒声
+ * 情感电台/播客级离线人声母带处理器：
+ * 1. 去除直流偏移与 70Hz 以下浑浊底噪
+ * 2. 电容麦近讲温暖低中频润色（210Hz）+ 人声明亮透彻（2.9kHz）+ 柔化尖锐齿音（6.2kHz）+ 空气感气声细节
+ * 3. 极轻微录音棚近场空间泛音（消除“干巴巴”的干声感，贴耳自然无回声）
+ * 4. 柔和动态压缩与防破音饱和限幅 + 无咔哒淡入淡出
  */
 object AudioPostProcessor {
 
@@ -73,32 +73,54 @@ object AudioPostProcessor {
         for (i in 0 until n) mean += input[i]
         mean /= n
 
-        // 2. Studio broadcast vocal EQ chain
-        val hp = highPass(sampleRate, 75.0)
-        val warmth = peakingEq(sampleRate, 240.0, 1.4, 0.9)
+        // 2. Emotional studio condenser-mic EQ chain
+        val hp = highPass(sampleRate, 70.0)
+        val warmth = peakingEq(sampleRate, 210.0, 2.4, 0.85)
+        val mudCut = peakingEq(sampleRate, 480.0, -0.9, 1.2)
         val presence = if (sampleRate >= 16000) {
-            peakingEq(sampleRate, 3100.0, 1.6, 1.1)
-        } else {
-            null
-        }
-        val deEss = if (sampleRate >= 22000) {
-            peakingEq(sampleRate, 7200.0, -1.2, 1.4)
-        } else {
-            null
-        }
+            peakingEq(sampleRate, 2900.0, 1.8, 1.0)
+        } else null
+        val deEss = if (sampleRate >= 16000) {
+            peakingEq(sampleRate, 6200.0, -2.0, 1.5)
+        } else null
+        val airSheen = if (sampleRate >= 24000) {
+            peakingEq(sampleRate, 10500.0, 1.6, 0.75)
+        } else null
 
-        val buf = DoubleArray(n)
-        var sumSq = 0.0
-        var peak = 0.0
+        val eqBuf = DoubleArray(n)
         for (i in 0 until n) {
             var s = input[i] - mean
             s = hp.process(s)
             s = warmth.process(s)
+            s = mudCut.process(s)
             if (presence != null) s = presence.process(s)
             if (deEss != null) s = deEss.process(s)
-            buf[i] = s
-            sumSq += s * s
-            val ap = abs(s)
+            if (airSheen != null) s = airSheen.process(s)
+            eqBuf[i] = s
+        }
+
+        // 3. Subtle studio-booth micro-ambience (eliminates bone-dry robotic sound, warm & intimate)
+        val d1 = ((sampleRate * 15) / 1000).coerceAtLeast(1)
+        val d2 = ((sampleRate * 27) / 1000).coerceAtLeast(1)
+        val d3 = ((sampleRate * 41) / 1000).coerceAtLeast(1)
+        val lpAlpha = 0.35
+        var dampState = 0.0
+
+        val wetBuf = DoubleArray(n)
+        var sumSq = 0.0
+        var peak = 0.0
+        for (i in 0 until n) {
+            val dry = eqBuf[i]
+            val r1 = if (i >= d1) eqBuf[i - d1] * 0.45 else 0.0
+            val r2 = if (i >= d2) eqBuf[i - d2] * 0.32 else 0.0
+            val r3 = if (i >= d3) eqBuf[i - d3] * 0.20 else 0.0
+            val rawRefl = r1 + r2 + r3
+            // Warm low-pass damping on early reflections so it sounds like wooden vocal booth, never metallic
+            dampState += lpAlpha * (rawRefl - dampState)
+            val mixed = dry * 0.94 + dampState * 0.085
+            wetBuf[i] = mixed
+            sumSq += mixed * mixed
+            val ap = abs(mixed)
             if (ap > peak) peak = ap
         }
 
@@ -107,20 +129,36 @@ object AudioPostProcessor {
             return input
         }
 
-        // 3. Target rich broadcast loudness (-15 dBFS RMS) with soft tanh ceiling
-        val targetRms = 0.175
-        val gain = (targetRms / rms).coerceIn(0.65, 2.8)
+        // 4. Gentle vocal broadcast compressor + target loudness (-14.5 dBFS RMS) + smooth limiter
+        val targetRms = 0.185
+        val baseGain = (targetRms / rms).coerceIn(0.65, 2.8)
+        var env = rms * baseGain
+        val attackCoeff = 1.0 - kotlin.math.exp(-1.0 / (sampleRate * 0.012))
+        val releaseCoeff = 1.0 - kotlin.math.exp(-1.0 / (sampleRate * 0.120))
 
         val fadeIn = minOf((sampleRate * 8) / 1000, n / 4)
-        val fadeOut = minOf((sampleRate * 12) / 1000, n / 4)
+        val fadeOut = minOf((sampleRate * 14) / 1000, n / 4)
 
         val out = FloatArray(n)
         for (i in 0 until n) {
-            var v = buf[i] * gain
-            // Soft knee limiter above 0.82 to prevent any digital clipping
-            if (abs(v) > 0.82) {
-                v = 0.82 * (if (v >= 0.0) 1.0 else -1.0) + 0.15 * tanh((v - (if (v >= 0.0) 0.82 else -0.82)) / 0.15)
+            var v = wetBuf[i] * baseGain
+            val level = abs(v)
+            val coeff = if (level > env) attackCoeff else releaseCoeff
+            env += coeff * (level - env)
+
+            // Soft-knee gentle vocal leveling (ratio ~2.2:1 above 0.28) keeps quiet emotional tails intimate
+            if (env > 0.28) {
+                val excess = env / 0.28
+                val compGain = excess.pow(-0.55)
+                v *= compGain
             }
+
+            // Warm analog-style soft saturation ceiling above 0.80
+            if (abs(v) > 0.80) {
+                val sign = if (v >= 0.0) 1.0 else -1.0
+                v = sign * (0.80 + 0.16 * tanh((abs(v) - 0.80) / 0.16))
+            }
+
             if (fadeIn > 0 && i < fadeIn) {
                 v *= (i.toDouble() / fadeIn)
             } else if (fadeOut > 0 && i >= n - fadeOut) {

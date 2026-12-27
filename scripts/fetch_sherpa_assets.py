@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Download Sherpa-ONNX Android AAR and DUAL full-precision (FP32) offline Chinese neural TTS models
-during GitHub Actions build, AND acoustically verify real male/female gender (F0 pitch + clarity)
-for every multi-speaker voice so gender labels and multi-role assignment are 100% accurate.
+Download Sherpa-ONNX Android AAR and UPGRADED elite full-precision (FP32) offline Chinese neural TTS models:
+  1. Primary Flagship (44.1kHz CD-grade expressive): vits-melo-tts-zh_en (replaces dry 22kHz Baker!)
+  2. Curated Multi-Speaker Elite: vits-zh-hf-fanchen-C -> acoustically scored for emotional pitch contour
+     expressiveness (F0 IQR), voiced clarity, and vocal warmth; ALL ~175 flat/dry/noisy inferior speakers are
+     culled, keeping ONLY the Top 6 Elite Male + Top 6 Elite Female voices!
 """
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from pathlib import Path
 TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
 HEADERS = {
     "Accept": "application/vnd.github+json",
-    "User-Agent": "VoxPage-ShengZhi-Builder/3.0",
+    "User-Agent": "VoxPage-ShengZhi-Builder/4.0",
 }
 if TOKEN:
     HEADERS["Authorization"] = f"Bearer {TOKEN}"
@@ -115,11 +116,14 @@ def extract_tar_bz2(archive_path: Path, dst_dir: Path):
             d.rmdir()
 
 
-def analyze_vits_speakers_acoustically(model_dir: Path, entry: dict) -> list:
+def curate_top_emotional_speakers(model_dir: Path, entry: dict) -> list:
     """
-    Synthesize a short Mandarin phrase per speaker ID using Python sherpa-onnx and measure real
-    median pitch F0 (Hz) + voiced clarity via FFT autocorrelation.
-    Returns verified speakerProfile dicts sorted with the clearest magnetic male voice at #1!
+    Acoustically evaluate EVERY speaker on emotional Mandarin text, measuring:
+      1. Real pitch F0 (Hz) -> strict Male (88..155 Hz) vs Female (188..295 Hz)
+      2. Voiced harmonic clarity (autocorrelation peak -> rejects noisy/muffled/robotic IDs)
+      3. Emotional prosody richness (normalized F0 IQR -> rejects flat/monotone/dry IDs!)
+      4. Spectral warmth (low-mid richness vs harsh tinny buzz)
+    CULLS ALL INFERIOR SPEAKERS, keeping ONLY the Top 6 Elite Expressive Male + Top 6 Elite Expressive Female!
     """
     try:
         subprocess.run(
@@ -130,7 +134,7 @@ def analyze_vits_speakers_acoustically(model_dir: Path, entry: dict) -> list:
         import numpy as np
         import sherpa_onnx
     except Exception as exc:
-        print(f"Note: Python sherpa-onnx acoustic analysis unavailable ({exc}); skipping F0 scan.")
+        print(f"Note: Python sherpa-onnx analysis unavailable ({exc}); skipping speaker curation.")
         return []
 
     try:
@@ -143,6 +147,8 @@ def analyze_vits_speakers_acoustically(model_dir: Path, entry: dict) -> list:
         vits_kwargs = {
             "model": str(model_dir / entry["modelFile"]),
             "tokens": str(model_dir / entry["tokensFile"]),
+            "noise_scale": 0.72,
+            "noise_scale_w": 0.88,
         }
         if lexicon_paths:
             vits_kwargs["lexicon"] = lexicon_paths
@@ -161,28 +167,28 @@ def analyze_vits_speakers_acoustically(model_dir: Path, entry: dict) -> list:
             max_num_sentences=1,
         )
         if not tts_cfg.validate():
-            print("Warning: Python OfflineTtsConfig validation failed; skipping F0 scan.")
+            print("Warning: Python OfflineTtsConfig validation failed; skipping speaker curation.")
             return []
 
         tts = sherpa_onnx.OfflineTts(tts_cfg)
         num_spk = int(tts.num_speakers)
-        print(f"Acoustically verifying real gender (F0 pitch) for {num_spk} speakers...")
+        print(f"Auditioning & scoring {num_spk} speakers to cull all inferior/monotone voices...")
         if num_spk <= 1:
             return []
 
-        def estimate_f0_and_clarity(samples_arr, sr: int):
+        def measure_voice_quality(samples_arr, sr: int):
             x = np.asarray(samples_arr, dtype=np.float64)
-            if x.size < int(sr * 0.45) or not np.all(np.isfinite(x)):
-                return None, 0.0
+            if x.size < int(sr * 1.0) or not np.all(np.isfinite(x)):
+                return None
             x = x - np.mean(x)
             rms_all = float(np.sqrt(np.mean(x * x)))
-            if rms_all < 0.008:
-                return None, 0.0
+            if rms_all < 0.012:
+                return None
 
             frame_len = int(sr * 0.04)
             hop = int(sr * 0.02)
-            min_lag = max(1, int(sr / 360.0))
-            max_lag = min(frame_len - 2, int(sr / 75.0))
+            min_lag = max(1, int(sr / 340.0))
+            max_lag = min(frame_len - 2, int(sr / 80.0))
             window = np.hanning(frame_len)
             n_fft = 1 << (frame_len * 2 - 1).bit_length()
 
@@ -204,92 +210,121 @@ def analyze_vits_speakers_acoustically(model_dir: Path, entry: dict) -> list:
                     continue
                 best_i = int(np.argmax(seg))
                 best_corr = float(seg[best_i])
-                if best_corr >= 0.45:
+                if best_corr >= 0.50:
                     lag = min_lag + best_i
                     f0s.append(float(sr) / float(lag))
                     corrs.append(best_corr)
 
-            if len(f0s) < 5:
-                return None, 0.0
-            median_f0 = float(np.median(f0s))
-            clarity = float(np.mean(corrs))
-            return median_f0, clarity
+            if len(f0s) < 12:
+                return None
 
-        sample_text = "江天一色无纤尘，今天天气真不错。"
-        raw_profiles = []
+            f0_arr = np.asarray(f0s, dtype=np.float64)
+            median_f0 = float(np.median(f0_arr))
+            q25, q75 = float(np.percentile(f0_arr, 25)), float(np.percentile(f0_arr, 75))
+            expr_ratio = (q75 - q25) / max(median_f0, 1.0)
+            clarity = float(np.mean(corrs))
+
+            # Spectral warmth vs harsh buzz ratio
+            full_spec = np.abs(np.fft.rfft(x * np.hanning(x.size))) ** 2
+            freqs = np.fft.rfftfreq(x.size, d=1.0 / sr)
+            warm_band = float(np.sum(full_spec[(freqs >= 120) & (freqs <= 1200)]))
+            mid_band = float(np.sum(full_spec[(freqs > 1200) & (freqs <= 4000)]))
+            harsh_band = float(np.sum(full_spec[(freqs > 4000) & (freqs <= 7500)]))
+            total_e = warm_band + mid_band + harsh_band + 1e-12
+            warmth_ratio = (warm_band + 0.5 * mid_band) / total_e
+            harsh_ratio = harsh_band / total_e
+
+            return {
+                "f0": median_f0,
+                "clarity": clarity,
+                "expr": expr_ratio,
+                "warmth": warmth_ratio,
+                "harsh": harsh_ratio,
+            }
+
+        sample_text = "夜深了，风轻轻吹过窗台，你是否也在想念那个温柔的人呢？"
+        males = []
+        females = []
+
         for sid in range(num_spk):
             audio = tts.generate(sample_text, sid=sid, speed=1.0)
-            f0, clarity = estimate_f0_and_clarity(audio.samples, int(audio.sample_rate))
-            if f0 is None:
+            m = measure_voice_quality(audio.samples, int(audio.sample_rate))
+            if m is None:
                 continue
-            if f0 <= 162.0:
-                gender = "M"
-            elif f0 >= 182.0:
-                gender = "F"
-            else:
-                gender = "N"
-            raw_profiles.append({
+            # Hard quality gate: discard noisy/muffled/flat voices immediately!
+            if m["clarity"] < 0.58 or m["harsh"] > 0.28:
+                continue
+
+            # Reward natural emotional inflection (ideal expr ~ 0.16..0.28) and penalize flat robots (< 0.08)
+            expr_score = 1.0 - abs(m["expr"] - 0.22) * 3.2
+            quality_score = (m["clarity"] * 2.4) + (expr_score * 1.4) + (m["warmth"] * 0.8) - (m["harsh"] * 2.0)
+
+            item = {
                 "sid": sid,
-                "gender": gender,
-                "f0": round(f0, 1),
-                "clarity": round(clarity, 3),
-            })
+                "f0": round(m["f0"], 1),
+                "clarity": round(m["clarity"], 3),
+                "expr": round(m["expr"], 3),
+                "score": round(quality_score, 3),
+            }
+            if 88.0 <= m["f0"] <= 155.0:
+                # Favor rich magnetic male broadcast pitch around 118 Hz
+                item["score"] = round(item["score"] - abs(m["f0"] - 118.0) / 85.0, 3)
+                males.append(item)
+            elif 188.0 <= m["f0"] <= 295.0:
+                # Favor gentle emotional female radio pitch around 222 Hz
+                item["score"] = round(item["score"] - abs(m["f0"] - 222.0) / 95.0, 3)
+                females.append(item)
 
-        males = [p for p in raw_profiles if p["gender"] == "M"]
-        females = [p for p in raw_profiles if p["gender"] == "F"]
-        neutrals = [p for p in raw_profiles if p["gender"] == "N"]
-        print(f"Verified speakers -> Male: {len(males)}, Female: {len(females)}, Neutral: {len(neutrals)}")
+        males.sort(key=lambda p: p["score"], reverse=True)
+        females.sort(key=lambda p: p["score"], reverse=True)
 
-        if not males and not females:
-            return []
+        # CULL ALL INFERIOR SPEAKERS: Keep ONLY Top 6 Elite Male + Top 6 Elite Female!
+        elite_males = males[:6]
+        elite_females = females[:6]
+        print(f"Culled inferior voices -> Kept ONLY {len(elite_males)} Elite Male + {len(elite_females)} Elite Female (deleted {num_spk - len(elite_males) - len(elite_females)} inferior IDs)")
 
-        def male_score(p):
-            dist_from_ideal = abs(p["f0"] - 122.0) / 40.0
-            return p["clarity"] * 2.0 - dist_from_ideal
+        male_labels = [
+            "臻选情感男主 · 深夜电台",
+            "磁性低沉男声 · 温情播音",
+            "沉稳故事男声 · 情感解说",
+            "温柔青年男声 · 治愈旁白",
+            "清朗抒情男声 · 散文朗读",
+            "醇厚播音男声 · 有声书",
+        ]
+        female_labels = [
+            "臻选情感女主 · 深夜电台",
+            "温柔治愈女声 · 情感博主",
+            "知性柔情女声 · 暖心旁白",
+            "细腻故事女声 · 散文朗读",
+            "清甜抒情女声 · 轻语电台",
+            "温润播音女声 · 有声书",
+        ]
 
-        def female_score(p):
-            dist_from_ideal = abs(p["f0"] - 220.0) / 50.0
-            return p["clarity"] * 2.0 - dist_from_ideal
+        curated = []
+        # Interleave Top Elite Male & Elite Female so the very best voices are immediately accessible
+        max_n = max(len(elite_males), len(elite_females))
+        for i in range(max_n):
+            if i < len(elite_males):
+                p = elite_males[i]
+                curated.append({
+                    "sid": p["sid"],
+                    "gender": "M",
+                    "f0": p["f0"],
+                    "style": male_labels[i],
+                })
+            if i < len(elite_females):
+                p = elite_females[i]
+                curated.append({
+                    "sid": p["sid"],
+                    "gender": "F",
+                    "f0": p["f0"],
+                    "style": female_labels[i],
+                })
 
-        males.sort(key=male_score, reverse=True)
-        females.sort(key=female_score, reverse=True)
-
-        ranked = []
-        if males:
-            top_m = males[0]
-            ranked.append({
-                "sid": top_m["sid"],
-                "gender": "M",
-                "f0": top_m["f0"],
-                "style": "首选磁性男声 · 情感播音",
-            })
-        if females:
-            top_f = females[0]
-            ranked.append({
-                "sid": top_f["sid"],
-                "gender": "F",
-                "f0": top_f["f0"],
-                "style": "首选温润女声 · 情感播音",
-            })
-
-        used_sids = {r["sid"] for r in ranked}
-        rest_males = sorted([p for p in males if p["sid"] not in used_sids], key=lambda p: p["sid"])
-        rest_females = sorted([p for p in females if p["sid"] not in used_sids], key=lambda p: p["sid"])
-        rest_neutrals = sorted([p for p in neutrals if p["sid"] not in used_sids], key=lambda p: p["sid"])
-
-        for p in rest_males:
-            style = "低沉磁性" if p["f0"] < 120 else ("沉稳播音" if p["f0"] < 142 else "清朗青年")
-            ranked.append({"sid": p["sid"], "gender": "M", "f0": p["f0"], "style": style})
-        for p in rest_females:
-            style = "知性御姐" if p["f0"] < 210 else ("温润叙事" if p["f0"] < 245 else "清甜少女")
-            ranked.append({"sid": p["sid"], "gender": "F", "f0": p["f0"], "style": style})
-        for p in rest_neutrals[:12]:
-            ranked.append({"sid": p["sid"], "gender": "N", "f0": p["f0"], "style": "少年/中性"})
-
-        print("Top 5 acoustically verified voices:", json.dumps(ranked[:5], ensure_ascii=False))
-        return ranked
+        print("Curated Top 12 Elite Emotional Voices:", json.dumps(curated, ensure_ascii=False))
+        return curated
     except Exception as exc:
-        print(f"Warning: Acoustic F0 verification encountered error ({exc}); continuing without F0 table.")
+        print(f"Warning: Speaker curation encountered error ({exc}); continuing with fallback.")
         return []
 
 
@@ -338,7 +373,7 @@ def build_manifest_entry(model_dir: Path, subdir: str, model_type: str, model_id
     }
 
 
-def fetch_dual_neural_models(assets_root: Path):
+def fetch_elite_neural_models(assets_root: Path):
     rel = http_get_json("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/tts-models")
     assets_by_name = {a["name"]: a for a in rel.get("assets", [])}
     print(f"Found {len(assets_by_name)} assets in k2-fsa/sherpa-onnx tts-models release.")
@@ -349,15 +384,33 @@ def fetch_dual_neural_models(assets_root: Path):
 
     models_manifest = []
 
-    # ---- Model 1 (Primary Default): FP32 Fanchen-C 187 Chinese speakers with REAL acoustically verified male/female genders ----
+    # ---- Model 1 (Primary Default · 44.1kHz CD-Grade Expressive): MeloTTS Chinese+English FP32 ----
+    # Replaces dry 22kHz Matcha-Baker! 44,100 Hz studio fidelity, warm expressive intonation.
+    if "vits-melo-tts-zh_en.tar.bz2" in assets_by_name:
+        sub = "melo_44k"
+        dst = assets_root / sub
+        arc = Path("/tmp/vits-melo-tts-zh_en.tar.bz2")
+        download_file(assets_by_name["vits-melo-tts-zh_en.tar.bz2"]["browser_download_url"], arc)
+        extract_tar_bz2(arc, dst)
+        entry = build_manifest_entry(
+            model_dir=dst,
+            subdir=sub,
+            model_type="vits",
+            model_id="vits-melo-tts-zh_en",
+            display_name="臻品 44.1kHz · MeloTTS 情感播音 (CD原声)",
+        )
+        models_manifest.append(entry)
+        print("Bundled Flagship 44.1kHz Model:", json.dumps(entry, ensure_ascii=False))
+
+    # ---- Model 2 (Curated Top-12 Elite Emotional Multi-Speaker): Fanchen-C FP32 (175 inferior IDs culled!) ----
     multi_candidates = [
-        ("vits-zh-hf-fanchen-C.tar.bz2", "vits", "vits-zh-hf-fanchen-C", "全精度高清 · 凡尘男女多音色 (实测校准)"),
-        ("sherpa-onnx-vits-zh-ll.tar.bz2", "vits", "sherpa-onnx-vits-zh-ll", "全精度中文 · VITS-LL 多音色 (实测校准)"),
-        ("vits-zh-ll.tar.bz2", "vits", "vits-zh-ll", "全精度中文 · VITS-LL 多音色 (实测校准)"),
+        ("vits-zh-hf-fanchen-C.tar.bz2", "vits", "vits-zh-hf-fanchen-C", "臻选 Top12 · 情感男女多音色 (已删劣质)"),
+        ("sherpa-onnx-vits-zh-ll.tar.bz2", "vits", "sherpa-onnx-vits-zh-ll", "臻选情感 · VITS-LL 中文多音色 (纯离线)"),
+        ("vits-zh-ll.tar.bz2", "vits", "vits-zh-ll", "臻选情感 · VITS-LL 中文多音色 (纯离线)"),
     ]
     for filename, mtype, mid, dname in multi_candidates:
         if filename in assets_by_name:
-            sub = "multi_fp32"
+            sub = "elite_multi"
             dst = assets_root / sub
             arc = Path("/tmp") / filename
             download_file(assets_by_name[filename]["browser_download_url"], arc)
@@ -369,39 +422,16 @@ def fetch_dual_neural_models(assets_root: Path):
                 model_id=mid,
                 display_name=dname,
             )
-            entry["speakerProfiles"] = analyze_vits_speakers_acoustically(dst, entry)
+            entry["speakerProfiles"] = curate_top_emotional_speakers(dst, entry)
             models_manifest.append(entry)
-            print("Bundled Primary Model:", json.dumps({k: v for k, v in entry.items() if k != "speakerProfiles"}, ensure_ascii=False))
+            print("Bundled Elite Multi-Speaker Model:", json.dumps({k: v for k, v in entry.items() if k != "speakerProfiles"}, ensure_ascii=False))
             break
-
-    # ---- Model 2: Matcha-TTS Baker + Vocos 22kHz Neural Vocoder (Studio female broadcast) ----
-    matcha_archive = "matcha-icefall-zh-baker.tar.bz2"
-    vocoder_candidates = ["vocos-22khz-univ.onnx", "hifigan_v2.onnx", "hifigan_v3.onnx"]
-    vocoder_name = next((v for v in vocoder_candidates if v in assets_by_name), None)
-
-    if matcha_archive in assets_by_name and vocoder_name:
-        sub = "matcha_baker"
-        dst = assets_root / sub
-        arc = Path("/tmp") / matcha_archive
-        download_file(assets_by_name[matcha_archive]["browser_download_url"], arc)
-        extract_tar_bz2(arc, dst)
-        download_file(assets_by_name[vocoder_name]["browser_download_url"], dst / vocoder_name)
-        entry = build_manifest_entry(
-            model_dir=dst,
-            subdir=sub,
-            model_type="matcha",
-            model_id="matcha-icefall-zh-baker",
-            display_name="高清女声播音 · Matcha+Vocos 22kHz (秒开)",
-            vocoder_file=vocoder_name,
-        )
-        models_manifest.append(entry)
-        print("Bundled Secondary Model:", json.dumps(entry, ensure_ascii=False))
 
     if not models_manifest:
         raise RuntimeError("Failed to download any flagship offline Chinese TTS model!")
 
     catalog = {
-        "version": 3,
+        "version": 4,
         "defaultModelId": models_manifest[0]["modelId"],
         "models": models_manifest,
     }
@@ -411,13 +441,13 @@ def fetch_dual_neural_models(assets_root: Path):
     )
 
     total_bytes = sum(p.stat().st_size for p in assets_root.rglob("*") if p.is_file())
-    print(f"Total bundled neural assets: {total_bytes / (1024 * 1024):.2f} MB across {len(models_manifest)} models.")
+    print(f"Total bundled neural assets: {total_bytes / (1024 * 1024):.2f} MB across {len(models_manifest)} elite models.")
 
 
 def main():
     repo_root = Path.cwd()
     fetch_sherpa_aar(repo_root / "app/libs")
-    fetch_dual_neural_models(repo_root / "app/src/main/assets/sherpa_tts_model")
+    fetch_elite_neural_models(repo_root / "app/src/main/assets/sherpa_tts_model")
 
 
 if __name__ == "__main__":

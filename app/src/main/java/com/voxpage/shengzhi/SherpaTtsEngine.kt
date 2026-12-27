@@ -478,8 +478,8 @@ class SherpaTtsEngine(private val context: Context) {
                 if (lexiconPaths.isNotEmpty()) setProp(vitsCfg, "lexicon", lexiconPaths)
                 if (dataDirPath.isNotEmpty()) setProp(vitsCfg, "dataDir", dataDirPath)
                 if (dictDirPath.isNotEmpty()) setProp(vitsCfg, "dictDir", dictDirPath)
-                setProp(vitsCfg, "noiseScale", 0.667f)
-                setProp(vitsCfg, "noiseScaleW", 0.8f)
+                setProp(vitsCfg, "noiseScale", 0.72f)
+                setProp(vitsCfg, "noiseScaleW", 0.88f)
                 setProp(vitsCfg, "lengthScale", 1.0f)
                 setProp(modelCfg, "vits", vitsCfg)
             }
@@ -622,7 +622,7 @@ class SherpaTtsEngine(private val context: Context) {
         }
 
         val shortTag = when {
-            m.modelId.contains("fanchen", true) -> "Fanchen-FP32"
+            m.modelId.contains("fanchen", true) -> "臻选情感"
             m.modelId.contains("melo", true) -> "MeloTTS-44kHz"
             m.modelType == "matcha" -> "Matcha+Vocos"
             m.modelType == "kokoro" -> "Kokoro"
@@ -632,7 +632,7 @@ class SherpaTtsEngine(private val context: Context) {
         if (count == 1) {
             result.add(
                 SherpaSpeakerOption(
-                    displayName = formatSpeakerLabel(0, "女声", "高清播音 · $shortTag"),
+                    displayName = formatSpeakerLabel(0, "女声", "情感电台 · 44.1kHz CD音质 · $shortTag"),
                     sid = 0,
                     isFemale = true,
                     isMale = false

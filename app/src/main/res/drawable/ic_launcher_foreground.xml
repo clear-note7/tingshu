@@ -1,44 +1,93 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Soft bright turquoise drop shadow inside adaptive safe zone -->
-    <path
-        android:fillColor="#0891B2"
-        android:fillAlpha="0.18"
-        android:pathData="M34,35 L74,35 C77.3,35 80,37.7 80,41 L80,74 C80,77.3 77.3,80 74,80 L34,80 C30.7,80 28,77.3 28,74 L28,41 C28,37.7 30.7,35 34,35 Z" />
-
-    <!-- Pure white rounded squircle book-card container (clean & modern) -->
+    <!-- Translucent pearl outer halo circle for airy depth (no stiff rectangle!) -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M34,32 L74,32 C77.3,32 80,34.7 80,38 L80,71 C80,74.3 77.3,77 74,77 L34,77 C30.7,77 28,74.3 28,71 L28,38 C28,34.7 30.7,32 34,32 Z" />
+        android:fillAlpha="0.38"
+        android:pathData="M54,23 A31,31 0 1,0 54,85 A31,31 0 1,0 54,23 Z" />
 
-    <!-- Top sunny-yellow bookmark tab peeking neatly on upper-right -->
+    <!-- Soft botanical-green floating drop shadow beneath sculpted round emblem -->
     <path
-        android:fillColor="#FACC15"
-        android:pathData="M61,27 L71,27 C72.1,27 73,27.9 73,29 L73,41 L66,37 L59,41 L59,29 C59,27.9 59.9,27 61,27 Z" />
+        android:fillColor="#15803D"
+        android:fillAlpha="0.14"
+        android:pathData="M54,30.5 C71,30.5 81.5,40.5 81.5,56.5 C81.5,72.5 71,82.5 54,82.5 C37,82.5 26.5,72.5 26.5,56.5 C26.5,40.5 37,30.5 54,30.5 Z" />
 
-    <!-- Vibrant Coral-Red Play Triangle (Audio / Listen focal point) -->
+    <!-- Main sculpted super-ellipse / soft-pebble pearl-white emblem (keeps motif, removes ugly boxy rectangle) -->
+    <path android:pathData="M54,28 C70.8,28 81,38.2 81,54.5 C81,70.8 70.8,80.5 54,80.5 C37.2,80.5 27,70.8 27,54.5 C27,38.2 37.2,28 54,28 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endColor="#F4FBF2"
+                android:endX="80"
+                android:endY="80"
+                android:startColor="#FFFFFF"
+                android:startX="28"
+                android:startY="28"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+
+    <!-- Delicate inner rim highlight for refined glass-like polish -->
     <path
-        android:fillColor="#FF5A5F"
-        android:pathData="M39.5,43.5 C39.5,41.6 41.6,40.4 43.2,41.4 L55.8,49.4 C57.3,50.3 57.3,52.5 55.8,53.4 L43.2,61.4 C41.6,62.4 39.5,61.2 39.5,59.3 Z" />
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.9"
+        android:strokeWidth="1.4"
+        android:pathData="M54,29.4 C69.8,29.4 79.6,39.2 79.6,54.5 C79.6,69.8 69.8,79.1 54,79.1 C38.2,79.1 28.4,69.8 28.4,54.5 C28.4,39.2 38.2,29.4 54,29.4 Z" />
 
-    <!-- Bright Emerald-Green & Cyan Dynamic Equalizer Bars on the right of play icon -->
+    <!-- Kept motif #1: Sunny-yellow bookmark ribbon gracefully tucked on upper-right curve -->
+    <path android:pathData="M61.5,25.5 L70,25.5 C71.4,25.5 72.5,26.6 72.5,28 L72.5,40.2 L65.8,36.2 L59,40.2 L59,28 C59,26.6 60.1,25.5 61.5,25.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endColor="#F59E0B"
+                android:endX="72.5"
+                android:endY="40.2"
+                android:startColor="#FDE047"
+                android:startX="59"
+                android:startY="25.5"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <!-- Tiny glossy highlight on bookmark -->
+    <path
+        android:fillColor="#FEF9C3"
+        android:fillAlpha="0.7"
+        android:pathData="M61.2,27.5 L63.2,27.5 L63.2,35.2 L61.2,36.4 Z" />
+
+    <!-- Kept motif #2: Vibrant Coral-Red Play Triangle (warm gradient, smooth rounded vertices) -->
+    <path android:pathData="M37.5,44.2 C37.5,42 39.9,40.6 41.8,41.8 L54.6,49.8 C56.4,50.9 56.4,53.5 54.6,54.6 L41.8,62.6 C39.9,63.8 37.5,62.4 37.5,60.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endColor="#EF4444"
+                android:endX="56"
+                android:endY="62"
+                android:startColor="#FF7A7A"
+                android:startX="37.5"
+                android:startY="42"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+
+    <!-- Kept motif #3: Fresh Eye-Care Green & Mint-Jade Equalizer Bars (zero blue!) -->
+    <path
+        android:fillColor="#4ADE80"
+        android:pathData="M60.8,46.2 C62.2,46.2 63.3,47.3 63.3,48.7 L63.3,55.8 C63.3,57.2 62.2,58.3 60.8,58.3 C59.4,58.3 58.3,57.2 58.3,55.8 L58.3,48.7 C58.3,47.3 59.4,46.2 60.8,46.2 Z" />
     <path
         android:fillColor="#10B981"
-        android:pathData="M62.5,45.5 C63.9,45.5 65,46.6 65,48 L65,55 C65,56.4 63.9,57.5 62.5,57.5 C61.1,57.5 60,56.4 60,55 L60,48 C60,46.6 61.1,45.5 62.5,45.5 Z" />
-    <path
-        android:fillColor="#06B6D4"
-        android:pathData="M70,41 C71.4,41 72.5,42.1 72.5,43.5 L72.5,59.5 C72.5,60.9 71.4,62 70,62 C68.6,62 67.5,60.9 67.5,59.5 L67.5,43.5 C67.5,42.1 68.6,41 70,41 Z" />
-
-    <!-- Minimalist sunny-yellow & fresh-green text lines at the bottom of the card -->
-    <path
-        android:fillColor="#FBBF24"
-        android:pathData="M39,66.5 L59,66.5 C60.1,66.5 61,67.4 61,68.5 C61,69.6 60.1,70.5 59,70.5 L39,70.5 C37.9,70.5 37,69.6 37,68.5 C37,67.4 37.9,66.5 39,66.5 Z" />
+        android:pathData="M67.6,41.8 C69,41.8 70.1,42.9 70.1,44.3 L70.1,60.2 C70.1,61.6 69,62.7 67.6,62.7 C66.2,62.7 65.1,61.6 65.1,60.2 L65.1,44.3 C65.1,42.9 66.2,41.8 67.6,41.8 Z" />
     <path
         android:fillColor="#34D399"
-        android:pathData="M65.5,66.5 L71,66.5 C72.1,66.5 73,67.4 73,68.5 C73,69.6 72.1,70.5 71,70.5 L65.5,70.5 C64.4,70.5 63.5,69.6 63.5,68.5 C63.5,67.4 64.4,66.5 65.5,66.5 Z" />
+        android:pathData="M74.2,48 C75.4,48 76.4,49 76.4,50.2 L76.4,54.3 C76.4,55.5 75.4,56.5 74.2,56.5 C73,56.5 72,55.5 72,54.3 L72,50.2 C72,49 73,48 74.2,48 Z" />
+
+    <!-- Kept motif #4: Harmonious warm sunny-yellow & fresh-green accent lines below -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M39.5,67.5 L57.5,67.5 C58.7,67.5 59.7,68.5 59.7,69.7 C59.7,70.9 58.7,71.9 57.5,71.9 L39.5,71.9 C38.3,71.9 37.3,70.9 37.3,69.7 C37.3,68.5 38.3,67.5 39.5,67.5 Z" />
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M63.8,67.5 L70.2,67.5 C71.4,67.5 72.4,68.5 72.4,69.7 C72.4,70.9 71.4,71.9 70.2,71.9 L63.8,71.9 C62.6,71.9 61.6,70.9 61.6,69.7 C61.6,68.5 62.6,67.5 63.8,67.5 Z" />
 </vector>
