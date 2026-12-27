@@ -42,7 +42,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="7dp"
             android:paddingBottom="2dp"
-            android:text="v1.0.15"
+            android:text="v1.0.17"
             android:textColor="@color/brand_dark"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -205,27 +205,29 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="音色配音:"
+                android:text="音色:"
                 android:textColor="@color/ink_secondary"
                 android:textSize="11sp" />
 
             <Spinner
                 android:id="@+id/spinnerVoice"
                 android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_marginStart="4dp"
-                android:layout_weight="1" />
+                android:layout_height="32dp"
+                android:layout_marginStart="3dp"
+                android:layout_weight="1"
+                android:overlapAnchor="false"
+                android:spinnerMode="dropdown" />
 
             <TextView
                 android:id="@+id/btnPreviewVoice"
                 android:layout_width="wrap_content"
                 android:layout_height="30dp"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="5dp"
                 android:background="@drawable/bg_primary_btn"
                 android:gravity="center"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:text="🔊 试听"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="试听"
                 android:textColor="@color/white"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -234,11 +236,11 @@
                 android:id="@+id/btnRandomSample"
                 android:layout_width="wrap_content"
                 android:layout_height="30dp"
-                android:layout_marginStart="5dp"
+                android:layout_marginStart="4dp"
                 android:background="@drawable/bg_pill_btn"
                 android:gravity="center"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
+                android:paddingStart="7dp"
+                android:paddingEnd="7dp"
                 android:text="换句"
                 android:textColor="@color/brand_dark"
                 android:textSize="11sp"

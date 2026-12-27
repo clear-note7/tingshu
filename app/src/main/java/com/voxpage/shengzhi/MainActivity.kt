@@ -9,7 +9,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.MediaRecorder
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
@@ -217,11 +219,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    // STT state
+    // Offline ASR (Sherpa-ONNX SenseVoice/Paraformer) & fallback STT state
+    private lateinit var sherpaAsrEngine: SherpaAsrEngine
+    private var hasBundledAsr = false
     private var speechRecognizer: SpeechRecognizer? = null
+    @Volatile
     private var isDictating = false
+    @Volatile
     private var isRecognizingFile = false
-    private var audioDecodeThread: Thread? = null
+    private var micDictationJob: Job? = null
+    private var fileTranscribeJob: Job? = null
+    @Volatile
+    private var activeAudioRecord: AudioRecord? = null
 
     // Audio Player state
     private var mediaPlayer: MediaPlayer? = null
@@ -287,6 +296,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         PdfHelper.init(this)
         sherpaEngine = SherpaTtsEngine(this)
+        sherpaAsrEngine = SherpaAsrEngine(this)
+        hasBundledAsr = sherpaAsrEngine.isBundledModelPresent()
         bundledModels = sherpaEngine.discoverBundledModels()
         hasBundledSherpa = bundledModels.isNotEmpty()
         usingSherpaBuiltin = hasBundledSherpa
@@ -391,8 +402,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         // Setup Emotion Spinner
         val emotionLabels = EmotionStyle.values().map { it.displayName }
-        val eAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, emotionLabels)
-        eAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        val eAdapter = ArrayAdapter(this, R.layout.item_spinner_compact, emotionLabels)
+        eAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown)
         spinnerEmotion.adapter = eAdapter
         spinnerEmotion.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
@@ -411,8 +422,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             "无损标准 · 44.1kHz 16-bit",
             "原始引擎 PCM"
         )
-        val qAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, qualityLabels)
-        qAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        val qAdapter = ArrayAdapter(this, R.layout.item_spinner_compact, qualityLabels)
+        qAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown)
         spinnerWavQuality.adapter = qAdapter
         spinnerWavQuality.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
@@ -443,8 +454,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         // Setup Sample Rate Spinner (44100 / 48000 Hz)
         val srLabels = sampleRateOptions.map { "$it Hz" }
-        val srAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, srLabels)
-        srAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        val srAdapter = ArrayAdapter(this, R.layout.item_spinner_compact, srLabels)
+        srAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown)
         spinnerSampleRate.adapter = srAdapter
         spinnerSampleRate.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
@@ -461,8 +472,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         // Setup Bitrate Spinner (128 / 192 / 256 / 320 kbps)
         val brLabels = bitrateOptions.map { "$it kbps" }
-        val brAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, brLabels)
-        brAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        val brAdapter = ArrayAdapter(this, R.layout.item_spinner_compact, brLabels)
+        brAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown)
         spinnerBitrate.adapter = brAdapter
         spinnerBitrate.setSelection(1) // Default 192 kbps
         spinnerBitrate.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -475,9 +486,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.15"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.17"
         } catch (_: Exception) {
-            "1.0.15"
+            "1.0.17"
         }
         tvVersion.text = "v$ver"
     }
@@ -988,10 +999,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         suppressEngineSelect = true
         val adapter = ArrayAdapter(
             this,
-            android.R.layout.simple_spinner_item,
+            R.layout.item_spinner_compact,
             engineChoices.map { it.first }
         )
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        adapter.setDropDownViewResource(R.layout.item_spinner_dropdown)
         spinnerEngine.adapter = adapter
 
         val targetPkg = if (usingSherpaBuiltin && activeSherpaModelId != null) {
@@ -1039,10 +1050,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (options.isEmpty()) return
         val adapter = ArrayAdapter(
             this,
-            android.R.layout.simple_spinner_item,
+            R.layout.item_spinner_compact,
             options.map { it.displayName }
         )
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        adapter.setDropDownViewResource(R.layout.item_spinner_dropdown)
         spinnerVoice.adapter = adapter
         // Default to first single natural Chinese voice (index 1 if index 0 is multi-role)
         val defaultIdx = if (options.size > 1 && options[0].isMultiRole) 1 else 0
@@ -1052,6 +1063,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 if (!usingSherpaBuiltin) return
                 selectedSherpaSpeaker = options[pos]
+                setStatus("当前音色：${options[pos].displayName}")
                 if (isSpeaking) {
                     startSpeaking(getCurrentTtsOffset(etContent.text.length))
                 }
@@ -1065,16 +1077,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         androidVoicePresets = VoiceProfileManager.buildRealAndroidTtsPresets(engine)
         val adapter = ArrayAdapter(
             this,
-            android.R.layout.simple_spinner_item,
+            R.layout.item_spinner_compact,
             androidVoicePresets.map { it.displayName }
         )
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        adapter.setDropDownViewResource(R.layout.item_spinner_dropdown)
         spinnerVoice.adapter = adapter
         selectedAndroidPreset = androidVoicePresets.first()
         spinnerVoice.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 if (usingSherpaBuiltin) return
                 selectedAndroidPreset = androidVoicePresets[pos]
+                setStatus("当前音色：${androidVoicePresets[pos].displayName}")
                 if (isSpeaking) {
                     startSpeaking(getCurrentTtsOffset(etContent.text.length))
                 }
@@ -2083,10 +2096,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun checkMicAndDictate() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            toast("当前手机未检测到系统语音识别服务")
-            return
-        }
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) {
@@ -2096,79 +2105,356 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun ensureSpeechRecognizer(): SpeechRecognizer {
-        speechRecognizer?.destroy()
-        val sr = SpeechRecognizer.createSpeechRecognizer(this)
-        sr.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                setStatus(if (isRecognizingFile) "正在识别音频轨…" else "正在聆听，请说话…")
+    private fun startVoiceDictation() {
+        stopFileRecognition()
+        if (hasBundledAsr) {
+            startOfflineMicDictation()
+            return
+        }
+        // Fallback if APK was built without bundled ASR model
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("当前手机未检测到系统语音识别服务")
+            return
+        }
+        isDictating = true
+        btnDictate.text = "停止听写"
+        btnDictate.setBackgroundResource(R.drawable.bg_danger_btn)
+        launchLegacyMicListen()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startOfflineMicDictation() {
+        micDictationJob?.cancel()
+        isDictating = true
+        btnDictate.text = "停止听写"
+        btnDictate.setBackgroundResource(R.drawable.bg_danger_btn)
+
+        micDictationJob = uiScope.launch(Dispatchers.Default) {
+            var recorder: AudioRecord? = null
+            try {
+                if (!sherpaAsrEngine.isReady) {
+                    withContext(Dispatchers.Main) { setBusy(true, "正在准备离线语音识别引擎…") }
+                    val initRes = sherpaAsrEngine.ensureInitialized { msg ->
+                        runOnUiThread { setStatus(msg) }
+                    }
+                    if (initRes.isFailure) {
+                        val errMsg = initRes.exceptionOrNull()?.message ?: "初始化失败"
+                        withContext(Dispatchers.Main) {
+                            setBusy(false, "离线语音识别加载失败：$errMsg")
+                            stopVoiceDictation()
+                            toast("离线语音识别加载失败：$errMsg")
+                        }
+                        return@launch
+                    }
+                    withContext(Dispatchers.Main) { setBusy(false, "正在聆听，请说话…") }
+                } else {
+                    withContext(Dispatchers.Main) { setStatus("正在聆听，请说话…") }
+                }
+
+                val sr = SherpaAsrEngine.SAMPLE_RATE
+                val minBufBytes = AudioRecord.getMinBufferSize(
+                    sr,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(sr) // >= 0.5s buffer
+
+                val rec = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    sr,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBufBytes * 2
+                )
+                if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                    rec.release()
+                    throw IllegalStateException("麦克风初始化失败，请检查录音权限是否被其他应用占用")
+                }
+
+                recorder = rec
+                activeAudioRecord = rec
+                rec.startRecording()
+
+                val frameShorts = ShortArray(1600) // 100ms at 16kHz
+                val preRoll = ArrayDeque<FloatArray>(4)
+                val maxUtteranceSamples = sr * 18 // 18s max continuous chunk
+                val utterance = FloatArray(maxUtteranceSamples)
+                var uttLen = 0
+                var inSpeech = false
+                var silentFrames = 0
+                var noiseFloor = 0.008f
+
+                suspend fun flushUtterance(len: Int): Boolean {
+                    if (len < sr / 3) return false
+                    val slice = utterance.copyOfRange(0, len)
+                    withContext(Dispatchers.Main) { setStatus("正在离线转写…") }
+                    val text = sherpaAsrEngine.transcribe(slice)
+                    if (text.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            appendTranscribedText(text, customTimestamp = null)
+                            setStatus(if (isDictating && cbContinuous.isChecked) "已转写，继续聆听中…" else "语音转文字完成")
+                        }
+                        return true
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            if (isDictating) setStatus("正在聆听，请说话…")
+                        }
+                        return false
+                    }
+                }
+
+                while (isDictating && isActive) {
+                    val read = rec.read(frameShorts, 0, frameShorts.size)
+                    if (read <= 0) {
+                        if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_BAD_VALUE) {
+                            break
+                        }
+                        continue
+                    }
+
+                    val frameFloat = FloatArray(read)
+                    var sumSq = 0.0
+                    for (i in 0 until read) {
+                        val f = frameShorts[i] / 32768f
+                        frameFloat[i] = f
+                        sumSq += (f * f).toDouble()
+                    }
+                    val rms = kotlin.math.sqrt(sumSq / read).toFloat()
+
+                    val startTh = maxOf(noiseFloor * 2.3f, 0.016f)
+                    val keepTh = maxOf(noiseFloor * 1.5f, 0.011f)
+
+                    if (!inSpeech) {
+                        noiseFloor = (noiseFloor * 0.92f + rms * 0.08f).coerceIn(0.004f, 0.030f)
+                        if (rms >= startTh) {
+                            inSpeech = true
+                            silentFrames = 0
+                            uttLen = 0
+                            while (preRoll.isNotEmpty()) {
+                                val pr = preRoll.removeFirst()
+                                val cp = minOf(pr.size, maxUtteranceSamples - uttLen)
+                                System.arraycopy(pr, 0, utterance, uttLen, cp)
+                                uttLen += cp
+                            }
+                            val cp = minOf(frameFloat.size, maxUtteranceSamples - uttLen)
+                            System.arraycopy(frameFloat, 0, utterance, uttLen, cp)
+                            uttLen += cp
+                            withContext(Dispatchers.Main) { setStatus("检测到语音，正在录音…") }
+                        } else {
+                            if (preRoll.size >= 3) preRoll.removeFirst()
+                            preRoll.addLast(frameFloat)
+                        }
+                    } else {
+                        val cp = minOf(frameFloat.size, maxUtteranceSamples - uttLen)
+                        if (cp > 0) {
+                            System.arraycopy(frameFloat, 0, utterance, uttLen, cp)
+                            uttLen += cp
+                        }
+                        if (rms >= keepTh) {
+                            silentFrames = 0
+                        } else {
+                            silentFrames++
+                        }
+
+                        val hitPause = silentFrames >= 9 && uttLen >= sr / 2 // 0.9s pause
+                        val hitMax = uttLen >= sr * 15                       // 15s chunk flush
+                        if (hitPause || hitMax) {
+                            val trimSamples = if (hitPause) ((silentFrames - 2).coerceAtLeast(0)) * 1600 else 0
+                            val validLen = (uttLen - trimSamples).coerceAtLeast(sr / 3)
+                            inSpeech = false
+                            silentFrames = 0
+                            uttLen = 0
+                            val gotText = flushUtterance(validLen)
+                            if (gotText && !cbContinuous.isChecked) {
+                                withContext(Dispatchers.Main) { stopVoiceDictation() }
+                                break
+                            }
+                        }
+                    }
+                }
+
+                // Flush last spoken sentence when user taps "停止听写"
+                if (inSpeech && uttLen >= sr / 3) {
+                    val finalSlice = utterance.copyOfRange(0, uttLen)
+                    val finalText = try { sherpaAsrEngine.transcribe(finalSlice) } catch (_: Throwable) { "" }
+                    if (finalText.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            appendTranscribedText(finalText, customTimestamp = null)
+                            setStatus("语音转文字完成")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (e !is kotlinx.coroutines.CancellationException) {
+                    withContext(Dispatchers.Main) {
+                        setBusy(false, "语音识别异常：${e.message}")
+                        stopVoiceDictation()
+                    }
+                }
+            } finally {
+                if (activeAudioRecord === recorder) {
+                    activeAudioRecord = null
+                }
+                if (recorder != null) {
+                    try {
+                        if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            recorder.stop()
+                        }
+                    } catch (_: Exception) {}
+                    try { recorder.release() } catch (_: Exception) {}
+                }
             }
+        }
+    }
+
+    private fun stopVoiceDictation() {
+        isDictating = false
+        btnDictate.text = "实时语音转文字"
+        btnDictate.setBackgroundResource(R.drawable.bg_primary_btn)
+        val rec = activeAudioRecord
+        if (rec != null) {
+            try {
+                if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    rec.stop()
+                }
+            } catch (_: Exception) {}
+        }
+        try {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {}
+    }
+
+    private fun startFileRecognition(uri: Uri) {
+        stopVoiceDictation()
+        if (!hasBundledAsr) {
+            toast("未检测到内置离线语音识别模型，请更新至最新完整安装包")
+            return
+        }
+
+        fileTranscribeJob?.cancel()
+        isRecognizingFile = true
+        btnRecognizeFile.text = "停止识别"
+        setBusy(true, "正在准备离线音频转文字…")
+
+        val knownDurationMs = (mediaPlayer?.duration ?: 0).toLong()
+
+        fileTranscribeJob = uiScope.launch(Dispatchers.Default) {
+            try {
+                if (!sherpaAsrEngine.isReady) {
+                    val initRes = sherpaAsrEngine.ensureInitialized { msg ->
+                        runOnUiThread { setStatus(msg) }
+                    }
+                    if (initRes.isFailure) {
+                        val errMsg = initRes.exceptionOrNull()?.message ?: "模型加载失败"
+                        withContext(Dispatchers.Main) {
+                            isRecognizingFile = false
+                            btnRecognizeFile.text = "识别音频轨"
+                            setBusy(false, "离线识别模型加载失败：$errMsg")
+                            toast("离线识别模型加载失败")
+                        }
+                        return@launch
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    setStatus("正在离线解码并转写音频（0%）…")
+                }
+
+                val segments = AudioFileTranscriber.decodeAndTranscribeFile(
+                    context = this@MainActivity,
+                    uri = uri,
+                    asrEngine = sherpaAsrEngine,
+                    knownDurationMs = knownDurationMs,
+                    isCancelled = { !isRecognizingFile || !isActive },
+                    onProgress = { pct, curMs, totalMs ->
+                        runOnUiThread {
+                            if (isRecognizingFile) {
+                                setStatus("正在离线识别音频（$pct% · ${formatMs(curMs.toInt())} / ${formatMs(totalMs.toInt())}）…")
+                            }
+                        }
+                    },
+                    onSegmentText = { text, startMs ->
+                        runOnUiThread {
+                            val audioStamp = if (cbTimestamp.isChecked) "[${formatMs(startMs.toInt())}] " else null
+                            appendTranscribedText(text, customTimestamp = audioStamp)
+                        }
+                    }
+                )
+
+                withContext(Dispatchers.Main) {
+                    val wasCancelled = !isRecognizingFile
+                    isRecognizingFile = false
+                    btnRecognizeFile.text = "识别音频轨"
+                    if (wasCancelled) {
+                        setBusy(false, "已停止音频识别（已保留转写文字）")
+                    } else if (segments == 0) {
+                        setBusy(false, "识别完成，未在音频中检测到清晰人声")
+                        toast("未检测到清晰人声内容")
+                    } else {
+                        setBusy(false, "音频转文字完成（共识别 $segments 段，${etContent.text.length} 字）")
+                        toast("音频转文字完成")
+                    }
+                }
+            } catch (e: Exception) {
+                if (e !is kotlinx.coroutines.CancellationException) {
+                    withContext(Dispatchers.Main) {
+                        isRecognizingFile = false
+                        btnRecognizeFile.text = "识别音频轨"
+                        setBusy(false, "音频转文字失败：${e.message}")
+                        toast("音频转文字失败：${e.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopFileRecognition() {
+        val wasRunning = isRecognizingFile || fileTranscribeJob != null
+        isRecognizingFile = false
+        btnRecognizeFile.text = "识别音频轨"
+        fileTranscribeJob?.cancel()
+        fileTranscribeJob = null
+        if (wasRunning) {
+            setBusy(false, "已停止音频识别")
+        }
+    }
+
+    private fun launchLegacyMicListen() {
+        val sr = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+            speechRecognizer = it
+        }
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { setStatus("正在聆听，请说话…") }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
-
             override fun onError(error: Int) {
-                if (isRecognizingFile) {
-                    stopFileRecognition()
-                    val msg = mapSpeechError(error)
-                    setStatus("音频轨识别结束：$msg（如设备不支持文件流识别，可使用播放对照或实时语音听写）")
-                    return
-                }
                 if (isDictating && cbContinuous.isChecked &&
                     (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                 ) {
-                    mainHandler.postDelayed({ if (isDictating) launchMicListen() }, 250)
+                    mainHandler.postDelayed({ if (isDictating) launchLegacyMicListen() }, 350)
                 } else {
                     stopVoiceDictation()
                     setStatus("语音识别停止：${mapSpeechError(error)}")
                 }
             }
-
             override fun onResults(results: Bundle?) {
-                val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val text = list?.firstOrNull()?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    appendTranscribedText(text)
-                }
-                if (isRecognizingFile) {
-                    stopFileRecognition()
-                    setStatus("音频轨识别完成")
-                } else if (isDictating && cbContinuous.isChecked) {
-                    mainHandler.postDelayed({ if (isDictating) launchMicListen() }, 200)
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (text.isNotEmpty()) appendTranscribedText(text, customTimestamp = null)
+                if (isDictating && cbContinuous.isChecked) {
+                    mainHandler.postDelayed({ if (isDictating) launchLegacyMicListen() }, 250)
                 } else {
                     stopVoiceDictation()
                     setStatus("语音转文字完成")
                 }
             }
-
             override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (partial.isNotEmpty()) {
-                    setStatus("识别中：$partial")
-                }
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (partial.isNotEmpty()) setStatus("识别中：$partial")
             }
-
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        speechRecognizer = sr
-        return sr
-    }
-
-    private fun startVoiceDictation() {
-        stopFileRecognition()
-        isDictating = true
-        btnDictate.text = "停止听写"
-        btnDictate.setBackgroundResource(R.drawable.bg_danger_btn)
-        launchMicListen()
-    }
-
-    private fun launchMicListen() {
-        val sr = ensureSpeechRecognizer()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.CHINA.toLanguageTag())
@@ -2178,72 +2464,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         sr.startListening(intent)
     }
 
-    private fun stopVoiceDictation() {
-        isDictating = false
-        btnDictate.text = "实时语音转文字"
-        btnDictate.setBackgroundResource(R.drawable.bg_primary_btn)
-        try {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {}
-    }
-
-    private fun startFileRecognition(uri: Uri) {
-        if (!AudioFileTranscriber.isSupported()) {
-            toast("音频轨直接识别需要 Android 13 及以上系统，当前可使用下方播放器配合语音听写或手动校对")
-            setStatus("当前系统低于 Android 13，已开启音频播放器对照模式")
-            return
-        }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            toast("当前手机未检测到系统语音识别服务")
-            return
-        }
-
-        stopVoiceDictation()
-        isRecognizingFile = true
-        btnRecognizeFile.text = "停止识别"
-        setBusy(true, "正在解码音频并送入系统离线语音识别…")
-
-        try {
-            val sr = ensureSpeechRecognizer()
-            val (intent, thread) = AudioFileTranscriber.createAudioStreamIntent(
-                context = this,
-                audioUri = uri,
-                onDecodeError = { err ->
-                    runOnUiThread {
-                        if (isRecognizingFile) {
-                            setStatus("音频解码提示：$err")
-                        }
-                    }
-                }
-            )
-            audioDecodeThread = thread
-            sr.startListening(intent)
-            thread.start()
-        } catch (e: Exception) {
-            stopFileRecognition()
-            toast("无法启动音频轨识别：${e.message}")
-        }
-    }
-
-    private fun stopFileRecognition() {
-        isRecognizingFile = false
-        btnRecognizeFile.text = "识别音频轨"
-        setBusy(false, tvStatus.text.toString())
-        try {
-            audioDecodeThread?.interrupt()
-            audioDecodeThread = null
-            speechRecognizer?.stopListening()
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {}
-    }
-
-    private fun appendTranscribedText(segment: String) {
-        val prefix = if (cbTimestamp.isChecked) {
-            val now = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-            "[$now] "
-        } else {
-            ""
+    private fun appendTranscribedText(segment: String, customTimestamp: String? = null) {
+        val prefix = when {
+            customTimestamp != null -> customTimestamp
+            cbTimestamp.isChecked -> {
+                val now = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                "[$now] "
+            }
+            else -> ""
         }
         val existing = etContent.text.toString()
         val joiner = if (existing.isEmpty() || existing.endsWith("\n")) "" else "\n"
@@ -2310,7 +2538,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         stopSherpaPlayback()
         sherpaEngine.release()
         stopVoiceDictation()
+        micDictationJob?.cancel()
         stopFileRecognition()
+        sherpaAsrEngine.release()
         speechRecognizer?.destroy()
         releaseMediaPlayer()
         tts?.stop()

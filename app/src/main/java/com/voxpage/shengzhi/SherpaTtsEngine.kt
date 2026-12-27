@@ -114,7 +114,16 @@ class SherpaTtsEngine(private val context: Context) {
         // Context-specific classical polyphone disambiguation (exact Mandarin tone)
         private val CONTEXT_POLYPHONES: List<Pair<String, String>> = listOf(
             "纤尘" to "仙尘",      // xiān chén (not qiàn)
+            "纤细" to "仙细",      // xiān xì
+            "纤维" to "仙维",      // xiān wéi
             "举酒属客" to "举酒嘱客", // zhǔ kè (not shǔ)
+            "少小" to "邵小",      // shào xiǎo (not shǎo)
+            "长天" to "常天",      // cháng tiān (not zhǎng)
+            "银行" to "银航",      // yín háng (not xíng)
+            "行长" to "航掌",      // háng zhǎng (not xíng cháng)
+            "角色" to "决色",      // jué sè (not jiǎo)
+            "主角" to "主决",      // zhǔ jué (not jiǎo)
+            "配角" to "配决",      // pèi jué (not jiǎo)
             "衰" to "摔",          // shuāi (fixes misreading 衰 as 酸 suān)
             "区明" to "区明"       // keep qū míng
         )
@@ -208,6 +217,13 @@ class SherpaTtsEngine(private val context: Context) {
 
             if (!marker.exists()) {
                 onProgress("首次使用正在解压「${chosen.displayName}」（纯离线，仅需几秒）…")
+                val validIds = catalog.map { it.modelId }.toSet()
+                val parentRoot = File(context.filesDir, ASSET_ROOT)
+                if (parentRoot.exists()) {
+                    parentRoot.listFiles()?.forEach { child ->
+                        if (child.name !in validIds) child.deleteRecursively()
+                    }
+                }
                 if (targetDir.exists()) targetDir.deleteRecursively()
                 targetDir.mkdirs()
                 copyAssetDir(context.assets, assetSubPath, targetDir)
@@ -494,8 +510,8 @@ class SherpaTtsEngine(private val context: Context) {
                 if (lexiconPaths.isNotEmpty()) setProp(vitsCfg, "lexicon", lexiconPaths)
                 if (dataDirPath.isNotEmpty()) setProp(vitsCfg, "dataDir", dataDirPath)
                 if (dictDirPath.isNotEmpty()) setProp(vitsCfg, "dictDir", dictDirPath)
-                setProp(vitsCfg, "noiseScale", 0.72f)
-                setProp(vitsCfg, "noiseScaleW", 0.88f)
+                setProp(vitsCfg, "noiseScale", 0.50f)
+                setProp(vitsCfg, "noiseScaleW", 0.65f)
                 setProp(vitsCfg, "lengthScale", 1.0f)
                 setProp(modelCfg, "vits", vitsCfg)
             }
@@ -617,9 +633,11 @@ class SherpaTtsEngine(private val context: Context) {
         )
     }
 
-    private fun formatSpeakerLabel(sid: Int, gender: String, tag: String): String {
-        val cleanTag = tag.trim().ifEmpty { "VITS" }
-        return "ID $sid · $gender · $cleanTag"
+    private fun formatSpeakerLabel(sid: Int, gender: String, tag: String = ""): String {
+        val parts = mutableListOf("ID $sid")
+        if (gender.isNotBlank()) parts.add(gender.trim())
+        if (tag.isNotBlank()) parts.add(tag.trim())
+        return parts.joinToString(" · ")
     }
 
     private fun buildSpeakerOptions(m: SherpaModelManifest, count: Int): List<SherpaSpeakerOption> {
@@ -628,27 +646,20 @@ class SherpaTtsEngine(private val context: Context) {
         if (m.modelType == "matcha" && count == 1) {
             result.add(
                 SherpaSpeakerOption(
-                    displayName = formatSpeakerLabel(0, "女声", "标准播音 · Matcha+Vocos 22kHz"),
+                    displayName = formatSpeakerLabel(0, "女声", "标准播音"),
                     sid = 0,
                     isFemale = true,
                     isMale = false
                 )
             )
             return result
-        }
-
-        val shortTag = when {
-            m.modelId.contains("fanchen", true) -> "臻选情感"
-            m.modelId.contains("melo", true) -> "MeloTTS-44kHz"
-            m.modelType == "matcha" -> "Matcha+Vocos"
-            m.modelType == "kokoro" -> "Kokoro"
-            else -> m.modelId.uppercase().ifBlank { "VITS" }
         }
 
         if (count == 1) {
+            val tag = if (m.modelId.contains("melo", true)) "MeloTTS" else ""
             result.add(
                 SherpaSpeakerOption(
-                    displayName = formatSpeakerLabel(0, "女声", "情感电台 · 44.1kHz CD音质 · $shortTag"),
+                    displayName = formatSpeakerLabel(0, "女声", tag),
                     sid = 0,
                     isFemale = true,
                     isMale = false
@@ -657,19 +668,17 @@ class SherpaTtsEngine(private val context: Context) {
             return result
         }
 
-        // Use 100% acoustically verified speakerProfiles (real F0 gender & clarity ranking) when present!
         val validProfiles = m.speakerProfiles.filter { it.sid in 0 until count }
         if (validProfiles.isNotEmpty()) {
             val firstOpt = validProfiles.first()
             val firstGenderLabel = when (firstOpt.gender) {
                 "M" -> "男声"
                 "F" -> "女声"
-                else -> "中性"
+                else -> ""
             }
-            val firstTag = if (firstOpt.style.isNotBlank()) "${firstOpt.style} · $shortTag" else shortTag
             result.add(
                 SherpaSpeakerOption(
-                    displayName = formatSpeakerLabel(firstOpt.sid, firstGenderLabel, firstTag),
+                    displayName = formatSpeakerLabel(firstOpt.sid, firstGenderLabel, firstOpt.style),
                     sid = firstOpt.sid,
                     isFemale = firstOpt.gender == "F",
                     isMale = firstOpt.gender == "M"
@@ -680,7 +689,7 @@ class SherpaTtsEngine(private val context: Context) {
             if (hasBothGenders) {
                 result.add(
                     SherpaSpeakerOption(
-                        displayName = "多角色 · 实测真男女对话 · $shortTag",
+                        displayName = "多角色 · 男女对话",
                         sid = firstOpt.sid,
                         isFemale = false,
                         isMale = false,
@@ -693,12 +702,11 @@ class SherpaTtsEngine(private val context: Context) {
                 val gLabel = when (p.gender) {
                     "M" -> "男声"
                     "F" -> "女声"
-                    else -> "中性"
+                    else -> ""
                 }
-                val tag = if (p.style.isNotBlank()) "${p.style} · $shortTag" else shortTag
                 result.add(
                     SherpaSpeakerOption(
-                        displayName = formatSpeakerLabel(p.sid, gLabel, tag),
+                        displayName = formatSpeakerLabel(p.sid, gLabel, p.style),
                         sid = p.sid,
                         isFemale = p.gender == "F",
                         isMale = p.gender == "M"
@@ -708,13 +716,12 @@ class SherpaTtsEngine(private val context: Context) {
             return result
         }
 
-        // Honest fallback when F0 metadata wasn't generated: never fabricate fake sid%2 gender labels!
-        result.add(SherpaSpeakerOption("多角色 · 自动切换音色 · $shortTag", 0, false, false, true))
+        result.add(SherpaSpeakerOption("多角色 · 自动切换", 0, false, false, true))
         val showCount = minOf(count, 100)
         for (sid in 0 until showCount) {
             result.add(
                 SherpaSpeakerOption(
-                    displayName = formatSpeakerLabel(sid, "音色", shortTag),
+                    displayName = formatSpeakerLabel(sid, ""),
                     sid = sid,
                     isFemale = false,
                     isMale = false
