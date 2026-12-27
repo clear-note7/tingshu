@@ -78,8 +78,8 @@ jobs:
           TAG="v${{ steps.pkg.outputs.version }}"
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
-          听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 美化图标：保留核心图案，去掉生硬长方形改为圆润柔光徽章，背景升级轻浅护眼绿（去蓝调，搭配暖黄/珊瑚红点缀）
+          播音听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
+          - 修复「衰」误读成「酸」；美化轻浅护眼绿/暖白现代界面；优化启动异步预热加快加载速度；将「粘贴/清空」移至标题右侧方便单手点击
           - 删除发干的 Baker 与 175 个劣质平淡音色；升级 44.1kHz CD 级 MeloTTS 情感播音 + 臻选 Top12 情感男女多音色 + 情感电台母带润色
           - 启动预热 + 首句 14 字极速切分 + 试听缓存，大幅消除点击播放等待时间
           - 修复声调错读：禁用神经网络自动变调失真 + 运行时词库生僻古字同音同调校准
@@ -89,5 +89,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber
           else
-            gh release create "$TAG" "$APK_PATH" --title "听书 VoxPage ${TAG}" --notes-file release_notes.txt
+            gh release create "$TAG" "$APK_PATH" --title "播音听书 VoxPage ${TAG}" --notes-file release_notes.txt
           fi

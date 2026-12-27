@@ -115,6 +115,7 @@ class SherpaTtsEngine(private val context: Context) {
         private val CONTEXT_POLYPHONES: List<Pair<String, String>> = listOf(
             "纤尘" to "仙尘",      // xiān chén (not qiàn)
             "举酒属客" to "举酒嘱客", // zhǔ kè (not shǔ)
+            "衰" to "摔",          // shuāi (fixes misreading 衰 as 酸 suān)
             "区明" to "区明"       // keep qū míng
         )
     }
@@ -213,15 +214,14 @@ class SherpaTtsEngine(private val context: Context) {
                 marker.writeText("ok")
             }
 
-            onProgress("正在加载神经网络模型并预热加速…")
-            val lexiconChars = loadKnownLexiconChars(targetDir, chosen)
+            onProgress("正在快速加载神经网络模型…")
             val ttsInstance = createNativeOfflineTts(targetDir, chosen)
 
             synchronized(genLock) {
                 releaseNativeLocked()
                 nativeTts = ttsInstance
                 audioCache.clear()
-                knownLexiconChars = lexiconChars
+                knownLexiconChars = emptySet()
             }
 
             activeManifest = chosen
@@ -231,10 +231,23 @@ class SherpaTtsEngine(private val context: Context) {
             pickDefaultRoleSids(speakerOptions)
             isReady = true
 
-            // Pre-warm ONNX Runtime graph immediately so user's first play click is instant!
-            try {
-                generateRawInternal("你好。", speakerOptions.firstOrNull()?.sid ?: defaultMaleSid, 1.0f)
-            } catch (_: Throwable) {}
+            // Run lexicon indexing & ONNX graph warm-up asynchronously so startup finishes immediately!
+            val warmSid = speakerOptions.firstOrNull()?.sid ?: defaultMaleSid
+            Thread {
+                try {
+                    val chars = loadKnownLexiconChars(targetDir, chosen)
+                    synchronized(genLock) {
+                        if (activeManifest?.modelId == chosen.modelId) {
+                            knownLexiconChars = chars
+                        }
+                    }
+                    generateRawInternal("你好。", warmSid, 1.0f)
+                } catch (_: Throwable) {}
+            }.apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY + 1
+                start()
+            }
 
             Result.success(chosen)
         } catch (t: Throwable) {
@@ -338,6 +351,9 @@ class SherpaTtsEngine(private val context: Context) {
             if (!hasEndPunct) {
                 s = "$s。"
             }
+        }
+        if (s.contains("衰")) {
+            s = s.replace("衰", "摔")
         }
         return s
     }

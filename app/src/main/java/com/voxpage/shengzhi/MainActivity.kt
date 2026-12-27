@@ -475,9 +475,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.13"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.15"
         } catch (_: Exception) {
-            "1.0.13"
+            "1.0.15"
         }
         tvVersion.text = "v$ver"
     }
@@ -2280,7 +2280,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
         if (raw.isNotEmpty()) return raw
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        return "听书_$ts"
+        return "播音听书_$ts"
     }
 
     private fun formatMs(ms: Int): String {
