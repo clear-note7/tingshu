@@ -1,17 +1,18 @@
 package com.voxpage.shengzhi
 
 import android.media.MediaCodec
-import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -19,6 +20,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -36,7 +38,7 @@ data class EdgePcmAudio(
     val sampleRate: Int
 )
 
-class EdgeOnlineTtsEngine {
+class EdgeOnlineTtsEngine(private val cacheDir: File) {
 
     companion object {
         private const val TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
@@ -45,12 +47,26 @@ class EdgeOnlineTtsEngine {
 
         private val EDGE_VERSIONS = listOf(
             "143.0.3650.75" to "143",
+            "135.0.3179.98" to "135",
             "130.0.2849.68" to "130"
         )
 
         const val VOICE_YUNYI = "zh-CN-YunyiMultilingualNeural"
         const val VOICE_XIAOXIAO_MULTI = "zh-CN-XiaoxiaoMultilingualNeural"
         const val VOICE_YUNXI = "zh-CN-YunxiNeural"
+
+        fun toOfficialEdgeVoiceName(shortName: String): String {
+            if (shortName.startsWith("Microsoft Server Speech Text to Speech Voice")) {
+                return shortName
+            }
+            val lastDash = shortName.lastIndexOf('-')
+            if (lastDash <= 0 || lastDash >= shortName.length - 1) {
+                return shortName
+            }
+            val localePart = shortName.substring(0, lastDash)
+            val voicePart = shortName.substring(lastDash + 1)
+            return "Microsoft Server Speech Text to Speech Voice ($localePart, $voicePart)"
+        }
 
         fun buildVoiceOptions(): List<EdgeVoiceOption> = listOf(
             EdgeVoiceOption(
@@ -163,10 +179,10 @@ class EdgeOnlineTtsEngine {
     }
 
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_1_1))
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -258,15 +274,20 @@ class EdgeOnlineTtsEngine {
         pitch: Float
     ): ByteArray {
         var lastError: Throwable? = null
-        val maxAttempts = 3
+        val maxAttempts = 4
         for (attempt in 0 until maxAttempts) {
             val verIdx = (preferredVersionIdx + attempt) % EDGE_VERSIONS.size
             val (fullVer, majorVer) = EDGE_VERSIONS[verIdx]
+            // First try official full Edge voice name; on final retry try ShortName directly
+            val ssmlVoice = if (attempt < maxAttempts - 1) {
+                toOfficialEdgeVoiceName(voiceShortName)
+            } else {
+                voiceShortName
+            }
             try {
                 val bytes = requestEdgeWebSocket(
                     cleanText = cleanText,
-                    voiceShortName = voiceShortName,
-                    locale = locale,
+                    ssmlVoiceName = ssmlVoice,
                     speed = speed,
                     pitch = pitch,
                     fullVersion = fullVer,
@@ -288,7 +309,7 @@ class EdgeOnlineTtsEngine {
             }
         }
         throw IllegalStateException(
-            "连接微软云端语音失败（${lastError?.message ?: "网络不可用"}），请检查网络或切换离线引擎"
+            "连接微软云端语音失败（${lastError?.message ?: "网络不可用"}），请检查网络/代理或切换离线引擎"
         )
     }
 
@@ -300,8 +321,7 @@ class EdgeOnlineTtsEngine {
 
     private suspend fun requestEdgeWebSocket(
         cleanText: String,
-        voiceShortName: String,
-        locale: String,
+        ssmlVoiceName: String,
         speed: Float,
         pitch: Float,
         fullVersion: String,
@@ -328,100 +348,130 @@ class EdgeOnlineTtsEngine {
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$majorVersion.0.0.0 Safari/537.36 Edg/$majorVersion.0.0.0"
             )
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-            .header("Cookie", "muid=$muid;")
+            .header("Cookie", "MUID=$muid;")
             .build()
 
         val mp3Buffer = ByteArrayOutputStream(32768)
-        var finished = false
+        val settled = AtomicBoolean(false)
+
+        fun finishSuccess(data: ByteArray) {
+            if (settled.compareAndSet(false, true) && cont.isActive) {
+                cont.resume(data)
+            }
+        }
+
+        fun finishError(err: Throwable) {
+            if (settled.compareAndSet(false, true) && cont.isActive) {
+                cont.resumeWithException(err)
+            }
+        }
 
         val ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val ts = formatEdgeTimestamp()
-                val configPayload = "X-Timestamp:$ts\r\n" +
-                    "Content-Type:application/json; charset=utf-8\r\n" +
-                    "Path:speech.config\r\n\r\n" +
-                    "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n"
-                webSocket.send(configPayload)
+                try {
+                    val ts = formatEdgeTimestamp()
+                    val configPayload = "X-Timestamp:$ts\r\n" +
+                        "Content-Type:application/json; charset=utf-8\r\n" +
+                        "Path:speech.config\r\n\r\n" +
+                        "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n"
+                    webSocket.send(configPayload)
 
-                val reqId = UUID.randomUUID().toString().replace("-", "")
-                val ratePct = ((speed - 1.0f) * 100f).toInt().coerceIn(-50, 100)
-                val rateStr = if (ratePct >= 0) "+${ratePct}%" else "${ratePct}%"
-                val pitchHz = ((pitch - 1.0f) * 50f).toInt().coerceIn(-25, 25)
-                val pitchStr = if (pitchHz >= 0) "+${pitchHz}Hz" else "${pitchHz}Hz"
-                val escapedText = escapeXml(cleanText)
+                    val reqId = UUID.randomUUID().toString().replace("-", "")
+                    val ratePct = ((speed - 1.0f) * 100f).toInt().coerceIn(-50, 100)
+                    val rateStr = if (ratePct >= 0) "+${ratePct}%" else "${ratePct}%"
+                    val pitchHz = ((pitch - 1.0f) * 50f).toInt().coerceIn(-25, 25)
+                    val pitchStr = if (pitchHz >= 0) "+${pitchHz}Hz" else "${pitchHz}Hz"
+                    val escapedText = escapeXml(cleanText)
 
-                val ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='$locale'>" +
-                    "<voice name='$voiceShortName'>" +
-                    "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$escapedText</prosody>" +
-                    "</voice></speak>"
+                    val ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>" +
+                        "<voice name='$ssmlVoiceName'>" +
+                        "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$escapedText</prosody>" +
+                        "</voice></speak>"
 
-                val ssmlPayload = "X-RequestId:$reqId\r\n" +
-                    "Content-Type:application/ssml+xml\r\n" +
-                    "X-Timestamp:${ts}Z\r\n" +
-                    "Path:ssml\r\n\r\n" +
-                    ssml
-                webSocket.send(ssmlPayload)
+                    val ssmlPayload = "X-RequestId:$reqId\r\n" +
+                        "Content-Type:application/ssml+xml\r\n" +
+                        "X-Timestamp:${ts}Z\r\n" +
+                        "Path:ssml\r\n\r\n" +
+                        ssml
+                    webSocket.send(ssmlPayload)
+                } catch (t: Throwable) {
+                    webSocket.cancel()
+                    finishError(t)
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                val data = bytes.toByteArray()
-                if (data.size < 2) return
-                val headerLen = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
-                val payloadStart = 2 + headerLen
-                if (payloadStart <= data.size) {
-                    val headerStr = String(data, 2, headerLen, Charsets.UTF_8)
-                    if (headerStr.contains("Path:audio") && payloadStart < data.size) {
-                        synchronized(mp3Buffer) {
-                            mp3Buffer.write(data, payloadStart, data.size - payloadStart)
+                try {
+                    val data = bytes.toByteArray()
+                    if (data.size < 2) return
+                    val headerLen = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
+                    val payloadStart = 2 + headerLen
+                    if (payloadStart <= data.size) {
+                        val headerStr = String(data, 2, headerLen, Charsets.UTF_8)
+                        if (headerStr.contains("Path:audio") && payloadStart < data.size) {
+                            synchronized(mp3Buffer) {
+                                mp3Buffer.write(data, payloadStart, data.size - payloadStart)
+                            }
                         }
                     }
+                } catch (t: Throwable) {
+                    webSocket.cancel()
+                    finishError(t)
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (text.contains("Path:turn.end")) {
-                    finished = true
-                    webSocket.close(1000, "done")
-                    if (cont.isActive) {
+                try {
+                    if (text.contains("Path:turn.end")) {
                         val out = synchronized(mp3Buffer) { mp3Buffer.toByteArray() }
-                        cont.resume(out)
+                        finishSuccess(out)
+                        webSocket.close(1000, "done")
                     }
+                } catch (t: Throwable) {
+                    webSocket.cancel()
+                    finishError(t)
                 }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(1000, null)
+                try {
+                    webSocket.close(1000, null)
+                } catch (_: Throwable) {}
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!finished && cont.isActive) {
+                try {
                     val out = synchronized(mp3Buffer) { mp3Buffer.toByteArray() }
                     if (out.isNotEmpty()) {
-                        cont.resume(out)
+                        finishSuccess(out)
                     } else {
-                        cont.resumeWithException(IllegalStateException("连接提前关闭 ($code)"))
+                        finishError(IllegalStateException("云端连接提前关闭 ($code)"))
                     }
+                } catch (t: Throwable) {
+                    finishError(t)
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (!finished && cont.isActive) {
+                try {
                     val httpCode = response?.code ?: -1
                     if (httpCode > 0) {
                         val dateHdr = response?.header("Date")
-                        cont.resumeWithException(
-                            HttpStatusException(httpCode, dateHdr, "HTTP $httpCode")
-                        )
+                        finishError(HttpStatusException(httpCode, dateHdr, "HTTP $httpCode"))
                     } else {
-                        cont.resumeWithException(t)
+                        finishError(t)
                     }
+                } catch (err: Throwable) {
+                    finishError(err)
                 }
             }
         })
 
         cont.invokeOnCancellation {
-            finished = true
-            ws.cancel()
+            settled.set(true)
+            try {
+                ws.cancel()
+            } catch (_: Throwable) {}
         }
     }
 
@@ -493,22 +543,12 @@ class EdgeOnlineTtsEngine {
     private fun decodeMp3ToMonoPcm16(mp3Bytes: ByteArray): EdgePcmAudio {
         if (mp3Bytes.isEmpty()) return EdgePcmAudio(ShortArray(0), 24000)
 
+        val tmpMp3 = File(cacheDir, "edge_${UUID.randomUUID()}.mp3")
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            val dataSource = object : MediaDataSource() {
-                override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                    if (position >= mp3Bytes.size) return -1
-                    val avail = (mp3Bytes.size - position).toInt()
-                    val toCopy = minOf(size, avail)
-                    System.arraycopy(mp3Bytes, position.toInt(), buffer, offset, toCopy)
-                    return toCopy
-                }
-
-                override fun getSize(): Long = mp3Bytes.size.toLong()
-                override fun close() {}
-            }
-            extractor.setDataSource(dataSource)
+            tmpMp3.writeBytes(mp3Bytes)
+            extractor.setDataSource(tmpMp3.absolutePath)
 
             var trackIndex = -1
             var trackFormat: MediaFormat? = null
@@ -546,20 +586,28 @@ class EdgeOnlineTtsEngine {
             val pcmByteOut = ByteArrayOutputStream(mp3Bytes.size * 6)
             var inputDone = false
             var outputDone = false
+            var idleRounds = 0
             var scratch = ByteArray(16384)
 
-            while (!outputDone) {
+            while (!outputDone && idleRounds < 400) {
+                var progressed = false
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(5_000)
                     if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        if (sampleSize < 0) {
+                        progressed = true
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        } else {
                             codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
-                        } else {
-                            codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                            extractor.advance()
                         }
                     }
                 }
@@ -567,6 +615,7 @@ class EdgeOnlineTtsEngine {
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, 5_000)
                 when {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        progressed = true
                         val newFmt = codec.outputFormat
                         if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -576,6 +625,7 @@ class EdgeOnlineTtsEngine {
                         }
                     }
                     outIdx >= 0 -> {
+                        progressed = true
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && bufferInfo.size > 0) {
                             val sz = bufferInfo.size
@@ -590,6 +640,11 @@ class EdgeOnlineTtsEngine {
                             outputDone = true
                         }
                     }
+                }
+                if (progressed) {
+                    idleRounds = 0
+                } else {
+                    idleRounds++
                 }
             }
 
@@ -633,6 +688,7 @@ class EdgeOnlineTtsEngine {
             try { codec?.stop() } catch (_: Exception) {}
             try { codec?.release() } catch (_: Exception) {}
             try { extractor.release() } catch (_: Exception) {}
+            try { tmpMp3.delete() } catch (_: Exception) {}
         }
     }
 

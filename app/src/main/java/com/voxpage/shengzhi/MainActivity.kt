@@ -43,6 +43,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,8 +62,17 @@ import kotlin.math.abs
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
-    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val uiExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is kotlinx.coroutines.CancellationException) {
+            mainHandler.post {
+                isSpeaking = false
+                updateSpeakButton()
+                setStatus("语音引擎提示：${throwable.message ?: throwable.javaClass.simpleName}")
+            }
+        }
+    }
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main + uiExceptionHandler)
 
     // Header & Tabs
     private lateinit var tvVersion: TextView
@@ -294,7 +304,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(R.layout.activity_main)
 
         PdfHelper.init(this)
-        edgeOnlineEngine = EdgeOnlineTtsEngine()
+        edgeOnlineEngine = EdgeOnlineTtsEngine(cacheDir)
         sherpaEngine = SherpaTtsEngine(this)
         bundledModels = sherpaEngine.discoverBundledModels()
         hasBundledSherpa = bundledModels.isNotEmpty()
@@ -486,9 +496,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.18"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.19"
         } catch (_: Exception) {
-            "1.0.18"
+            "1.0.19"
         }
         tvVersion.text = "v$ver"
     }
@@ -1459,19 +1469,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             var currentOutRate = 0
             try {
                 fun fetchChunkAsync(index: Int) = async(Dispatchers.IO) {
-                    val ch = chunks[index]
-                    val prev = if (index > 0) chunks[index - 1].text else {
-                        fullText.substring((ch.startOffset - 40).coerceAtLeast(0), ch.startOffset)
+                    try {
+                        val ch = chunks[index]
+                        val prev = if (index > 0) chunks[index - 1].text else {
+                            fullText.substring((ch.startOffset - 40).coerceAtLeast(0), ch.startOffset)
+                        }
+                        val (params, roleLabel) = resolveEdgeVoiceParams(ch.text, prev)
+                        val audio = edgeOnlineEngine.synthesizeToPcm(
+                            text = ch.text,
+                            voiceShortName = params.voiceShortName,
+                            locale = params.locale,
+                            speed = params.speed,
+                            pitch = params.pitch
+                        )
+                        Result.success(Pair(audio, roleLabel))
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
+                        Result.failure(t)
                     }
-                    val (params, roleLabel) = resolveEdgeVoiceParams(ch.text, prev)
-                    val audio = edgeOnlineEngine.synthesizeToPcm(
-                        text = ch.text,
-                        voiceShortName = params.voiceShortName,
-                        locale = params.locale,
-                        speed = params.speed,
-                        pitch = params.pitch
-                    )
-                    Pair(audio, roleLabel)
                 }
 
                 var currentDeferred = fetchChunkAsync(0)
@@ -1489,7 +1504,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                     }
 
-                    val (audio, roleLabel) = currentDeferred.await()
+                    val (audio, roleLabel) = currentDeferred.await().getOrThrow()
                     if (!isActive || mySession != ttsSessionId) break
 
                     val nextDeferred = if (idx + 1 < chunks.size) fetchChunkAsync(idx + 1) else null
@@ -1603,7 +1618,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                     }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (mySession == ttsSessionId && e !is kotlinx.coroutines.CancellationException) {
                     withContext(Dispatchers.Main) {
                         isSpeaking = false
@@ -1702,7 +1717,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     throw IllegalStateException(lastErr?.message ?: "长句合成失败")
                 }
 
-                var currentDeferred = async(Dispatchers.Default) { generateChunkWithRetry(0) }
+                fun generateAsyncSafe(index: Int) = async(Dispatchers.Default) {
+                    try {
+                        Result.success(generateChunkWithRetry(index))
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
+                        Result.failure(t)
+                    }
+                }
+
+                var currentDeferred = generateAsyncSafe(0)
 
                 for (idx in chunks.indices) {
                     if (!isActive || mySession != ttsSessionId) break
@@ -1716,11 +1740,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                     }
 
-                    val (generated, effPitch, roleLabel) = currentDeferred.await()
+                    val (generated, effPitch, roleLabel) = currentDeferred.await().getOrThrow()
                     if (!isActive || mySession != ttsSessionId) break
 
                     val nextDeferred = if (idx + 1 < chunks.size) {
-                        async(Dispatchers.Default) { generateChunkWithRetry(idx + 1) }
+                        generateAsyncSafe(idx + 1)
                     } else {
                         null
                     }
@@ -1804,7 +1828,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                     }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (mySession == ttsSessionId && e !is kotlinx.coroutines.CancellationException) {
                     withContext(Dispatchers.Main) {
                         isSpeaking = false
