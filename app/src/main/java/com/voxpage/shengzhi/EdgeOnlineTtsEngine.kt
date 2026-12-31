@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 
 data class EdgeVoiceOption(
     val displayName: String,
@@ -40,15 +41,26 @@ data class EdgePcmAudio(
 
 class EdgeOnlineTtsEngine(private val cacheDir: File) {
 
+    private data class EndpointProfile(
+        val baseUrl: String,
+        val tokenParamName: String,
+        val fullVersion: String,
+        val majorVersion: String
+    )
+
     companion object {
         private const val TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
         private const val WIN_EPOCH_SEC = 11644473600L
         private const val MAX_CACHE_ENTRIES = 32
 
-        private val EDGE_VERSIONS = listOf(
-            "143.0.3650.75" to "143",
-            "135.0.3179.98" to "135",
-            "130.0.2849.68" to "130"
+        private const val BING_WSS_BASE = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1"
+        private const val EDGE_API_WSS_BASE = "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1"
+
+        private val ENDPOINT_PROFILES = listOf(
+            EndpointProfile(BING_WSS_BASE, "TrustedClientToken", "143.0.3650.77", "143"),
+            EndpointProfile(EDGE_API_WSS_BASE, "TrustedClientToken", "143.0.3650.77", "143"),
+            EndpointProfile(BING_WSS_BASE, "TrustedClientToken", "145.0.3800.70", "145"),
+            EndpointProfile(BING_WSS_BASE, "TrustedClientToken", "146.0.3856.62", "146")
         )
 
         const val VOICE_YUNYI = "zh-CN-YunyiMultilingualNeural"
@@ -189,7 +201,7 @@ class EdgeOnlineTtsEngine(private val cacheDir: File) {
     private var clockSkewSec: Long = 0L
 
     @Volatile
-    private var preferredVersionIdx: Int = 0
+    private var preferredProfileIdx: Int = 0
 
     private var lastDialogueWasFemale = false
 
@@ -255,7 +267,7 @@ class EdgeOnlineTtsEngine(private val cacheDir: File) {
             pcmCache[cacheKey]?.let { return it }
         }
 
-        val mp3Bytes = fetchMp3WithRetry(cleanText, voiceShortName, locale, safeSpeed, safePitch)
+        val mp3Bytes = fetchMp3WithRetry(cleanText, voiceShortName, safeSpeed, safePitch)
         val pcmAudio = decodeMp3ToMonoPcm16(mp3Bytes)
 
         if (cleanText.length <= 60 && pcmAudio.pcm.isNotEmpty()) {
@@ -269,47 +281,69 @@ class EdgeOnlineTtsEngine(private val cacheDir: File) {
     private suspend fun fetchMp3WithRetry(
         cleanText: String,
         voiceShortName: String,
-        locale: String,
         speed: Float,
         pitch: Float
     ): ByteArray {
         var lastError: Throwable? = null
-        val maxAttempts = 4
-        for (attempt in 0 until maxAttempts) {
-            val verIdx = (preferredVersionIdx + attempt) % EDGE_VERSIONS.size
-            val (fullVer, majorVer) = EDGE_VERSIONS[verIdx]
-            // First try official full Edge voice name; on final retry try ShortName directly
-            val ssmlVoice = if (attempt < maxAttempts - 1) {
-                toOfficialEdgeVoiceName(voiceShortName)
-            } else {
-                voiceShortName
-            }
-            try {
-                val bytes = requestEdgeWebSocket(
-                    cleanText = cleanText,
-                    ssmlVoiceName = ssmlVoice,
-                    speed = speed,
-                    pitch = pitch,
-                    fullVersion = fullVer,
-                    majorVersion = majorVer
-                )
-                if (bytes.isNotEmpty()) {
-                    preferredVersionIdx = verIdx
-                    return bytes
+        var saw403 = false
+        var syncedClockOnce = false
+        val ssmlVoice = toOfficialEdgeVoiceName(voiceShortName)
+
+        // Build ordered attempt list starting with the last-known-working profile
+        val orderedIndices = (0 until ENDPOINT_PROFILES.size).map {
+            (preferredProfileIdx + it) % ENDPOINT_PROFILES.size
+        }
+
+        for (profileIdx in orderedIndices) {
+            val profile = ENDPOINT_PROFILES[profileIdx]
+            var retrySameProfile = true
+            while (retrySameProfile) {
+                retrySameProfile = false
+                try {
+                    val bytes = requestEdgeWebSocket(
+                        cleanText = cleanText,
+                        ssmlVoiceName = ssmlVoice,
+                        speed = speed,
+                        pitch = pitch,
+                        profile = profile
+                    )
+                    if (bytes.isNotEmpty()) {
+                        preferredProfileIdx = profileIdx
+                        return bytes
+                    }
+                    lastError = IllegalStateException("微软云端返回空音频")
+                } catch (e: HttpStatusException) {
+                    lastError = e
+                    if (e.code == 403) {
+                        saw403 = true
+                        val prevSkew = clockSkewSec
+                        val adjusted = if (e.serverDateHeader != null) {
+                            adjustClockSkewFromHeader(e.serverDateHeader)
+                        } else if (!syncedClockOnce) {
+                            syncedClockOnce = true
+                            syncClockFromMicrosoftHttp()
+                        } else {
+                            false
+                        }
+                        // If server time differed noticeably, immediately retry THIS exact profile once!
+                        if (adjusted && abs(clockSkewSec - prevSkew) >= 5L) {
+                            retrySameProfile = true
+                        }
+                    }
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    lastError = t
                 }
-                lastError = IllegalStateException("微软云端返回空音频")
-            } catch (e: HttpStatusException) {
-                lastError = e
-                if (e.code == 403 && e.serverDateHeader != null) {
-                    adjustClockSkewFromHeader(e.serverDateHeader)
-                }
-            } catch (t: Throwable) {
-                if (t is kotlinx.coroutines.CancellationException) throw t
-                lastError = t
             }
         }
+
+        if (saw403) {
+            throw IllegalStateException(
+                "微软云端拒绝 (HTTP 403)：当前代理/节点IP被微软风控或需直连，请关代理/换节点重试，或切内置离线引擎"
+            )
+        }
         throw IllegalStateException(
-            "连接微软云端语音失败（${lastError?.message ?: "网络不可用"}），请检查网络/代理或切换离线引擎"
+            "连接微软云端语音失败（${lastError?.message ?: "网络不可用"}），请检查网络或切换离线引擎"
         )
     }
 
@@ -319,25 +353,41 @@ class EdgeOnlineTtsEngine(private val cacheDir: File) {
         msg: String
     ) : Exception(msg)
 
+    private fun syncClockFromMicrosoftHttp(): Boolean {
+        return try {
+            val req = Request.Builder()
+                .url("https://speech.platform.bing.com/")
+                .head()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val dateHdr = resp.header("Date") ?: return false
+                adjustClockSkewFromHeader(dateHdr)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private suspend fun requestEdgeWebSocket(
         cleanText: String,
         ssmlVoiceName: String,
         speed: Float,
         pitch: Float,
-        fullVersion: String,
-        majorVersion: String
+        profile: EndpointProfile
     ): ByteArray = suspendCancellableCoroutine { cont ->
         val connId = UUID.randomUUID().toString().replace("-", "")
         val secMsGec = generateSecMsGec()
-        val secMsGecVersion = "1-$fullVersion"
+        val secMsGecVersion = "1-${profile.fullVersion}"
         val muid = UUID.randomUUID().toString().replace("-", "").uppercase(Locale.US)
 
-        val url = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1" +
-            "?TrustedClientToken=$TRUSTED_CLIENT_TOKEN" +
+        // Exact parameter order matching edge-tts 7.2.x
+        val url = "${profile.baseUrl}" +
+            "?${profile.tokenParamName}=$TRUSTED_CLIENT_TOKEN" +
+            "&ConnectionId=$connId" +
             "&Sec-MS-GEC=$secMsGec" +
-            "&Sec-MS-GEC-Version=$secMsGecVersion" +
-            "&ConnectionId=$connId"
+            "&Sec-MS-GEC-Version=$secMsGecVersion"
 
+        // Exact headers matching edge-tts 7.2.x (lowercase muid=, Accept-Encoding, en-US Accept-Language)
         val request = Request.Builder()
             .url(url)
             .header("Pragma", "no-cache")
@@ -345,10 +395,11 @@ class EdgeOnlineTtsEngine(private val cacheDir: File) {
             .header("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
             .header(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$majorVersion.0.0.0 Safari/537.36 Edg/$majorVersion.0.0.0"
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${profile.majorVersion}.0.0.0 Safari/537.36 Edg/${profile.majorVersion}.0.0.0"
             )
-            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-            .header("Cookie", "MUID=$muid;")
+            .header("Accept-Encoding", "gzip, deflate, br, zstd")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Cookie", "muid=$muid;")
             .build()
 
         val mp3Buffer = ByteArrayOutputStream(32768)
@@ -489,15 +540,18 @@ class EdgeOnlineTtsEngine(private val cacheDir: File) {
         return sb.toString()
     }
 
-    private fun adjustClockSkewFromHeader(dateHeader: String) {
-        try {
+    private fun adjustClockSkewFromHeader(dateHeader: String): Boolean {
+        return try {
             val fmt = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("GMT")
             }
-            val serverDate = fmt.parse(dateHeader) ?: return
+            val serverDate = fmt.parse(dateHeader) ?: return false
             val skew = (serverDate.time - System.currentTimeMillis()) / 1000L
             clockSkewSec = skew
-        } catch (_: Exception) {}
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun formatEdgeTimestamp(): String {

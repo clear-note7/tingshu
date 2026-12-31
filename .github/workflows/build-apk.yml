@@ -79,7 +79,7 @@ jobs:
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
           播音听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 修复 v1.0.18 点击试听/朗读闪退问题（修复协程子任务异常冒泡、WebSocket 回调原子锁、ColorOS/安卓 MP3 临时文件解码、微软官方完整语音名与 MUID 校验头），内置微软云端 Yunyi Multilingual 原声与离线引擎均稳定防闪退
+          - 修复微软云端接口 HTTP 403 握手校验（修正小写 Cookie: muid=、补全 Accept-Encoding/Accept-Language 标准头、更新 1-143.0.3650.77 版本号、修正参数顺序与服务器时钟自动同步，并增加 api.msedgeservices.com 备用节点自动切换）
           - 删除发干的 Baker 与 175 个劣质平淡音色；升级 44.1kHz CD 级 MeloTTS 情感播音 + 臻选 Top12 情感男女多音色 + 情感电台母带润色
           - 启动预热 + 首句 14 字极速切分 + 试听缓存，大幅消除点击播放等待时间
           - 修复声调错读：禁用神经网络自动变调失真 + 运行时词库生僻古字同音同调校准
