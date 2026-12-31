@@ -59,8 +59,8 @@ class EdgeOnlineTtsEngine(private val cacheDir: File) {
         private val ENDPOINT_PROFILES = listOf(
             EndpointProfile(BING_WSS_BASE, "TrustedClientToken", "143.0.3650.77", "143"),
             EndpointProfile(EDGE_API_WSS_BASE, "TrustedClientToken", "143.0.3650.77", "143"),
-            EndpointProfile(BING_WSS_BASE, "TrustedClientToken", "145.0.3800.70", "145"),
-            EndpointProfile(BING_WSS_BASE, "TrustedClientToken", "146.0.3856.62", "146")
+            EndpointProfile(BING_WSS_BASE, "TrustedClientToken", "130.0.2849.68", "130"),
+            EndpointProfile(BING_WSS_BASE, "TrustedClientToken", "145.0.3800.70", "145")
         )
 
         const val VOICE_YUNYI = "zh-CN-YunyiMultilingualNeural"
@@ -339,11 +339,11 @@ class EdgeOnlineTtsEngine(private val cacheDir: File) {
 
         if (saw403) {
             throw IllegalStateException(
-                "微软云端拒绝 (HTTP 403)：当前代理/节点IP被微软风控或需直连，请关代理/换节点重试，或切内置离线引擎"
+                "微软云端拒绝 (HTTP 403)：当前代理节点 IP 被微软拦截，请在代理分流里将微软语音域名设为直连或换干净节点重试"
             )
         }
         throw IllegalStateException(
-            "连接微软云端语音失败（${lastError?.message ?: "网络不可用"}），请检查网络或切换离线引擎"
+            "连接微软云端语音失败（${lastError?.message ?: "网络不可用"}），请检查网络或代理设置"
         )
     }
 

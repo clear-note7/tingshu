@@ -33,13 +33,9 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Download & bundle Sherpa-ONNX AAR + Dual Top-Tier FP32 Neural TTS Models
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Clean any leftover offline model files (lightweight online edition)
         run: |
-          python3 scripts/fetch_sherpa_assets.py
-          ls -lh app/libs/sherpa-onnx.aar
-          ls -lh app/src/main/assets/sherpa_tts_model/
+          rm -rf app/libs/sherpa-onnx.aar app/src/main/assets/sherpa_tts_model
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -78,16 +74,15 @@ jobs:
           TAG="v${{ steps.pkg.outputs.version }}"
           APK_PATH="dist/${{ steps.pkg.outputs.apk_name }}"
           cat <<EOF > release_notes.txt
-          播音听书 · VoxPage ${TAG} (versionCode ${{ steps.pkg.outputs.code }})
-          - 修复微软云端接口 HTTP 403 握手校验（修正小写 Cookie: muid=、补全 Accept-Encoding/Accept-Language 标准头、更新 1-143.0.3650.77 版本号、修正参数顺序与服务器时钟自动同步，并增加 api.msedgeservices.com 备用节点自动切换）
-          - 删除发干的 Baker 与 175 个劣质平淡音色；升级 44.1kHz CD 级 MeloTTS 情感播音 + 臻选 Top12 情感男女多音色 + 情感电台母带润色
-          - 启动预热 + 首句 14 字极速切分 + 试听缓存，大幅消除点击播放等待时间
-          - 修复声调错读：禁用神经网络自动变调失真 + 运行时词库生僻古字同音同调校准
-          - 新增广播级人声母带后处理（均衡润色/响度归一/防破音）与 4 点三次样条高清重采样
-          - 固定包名与固定签名密钥，可直接覆盖安装旧版本
+          播音听书 · VoxPage ${TAG} 轻量联网专版 (versionCode ${{ steps.pkg.outputs.code }})
+          - 彻底移除 200MB 笨重离线模型，安装包精简至约 6MB，秒装秒开，无需注册 Azure、无需绑卡、无需填密钥
+          - 默认直连微软云端原版 Yunyi Multilingual（云逸男声）+ 晓晓/云希/云健/粤语/台湾等 14 个神经音色与真人男女多角色
+          - 内置完整 HTTP 403 握手修复（小写 Cookie muid、标准头、自动时钟同步及 api.msedgeservices.com 备用节点）
+          - 完整保留护眼绿界面、标题旁粘贴清空、点选即播、暂停续播、±5/15秒跳转、无损 WAV / M4A 导出及音频转文字
+          - 固定包名与固定签名密钥，直接覆盖安装旧版本
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber
           else
-            gh release create "$TAG" "$APK_PATH" --title "播音听书 VoxPage ${TAG}" --notes-file release_notes.txt
+            gh release create "$TAG" "$APK_PATH" --title "播音听书 VoxPage ${TAG} (轻量联网版)" --notes-file release_notes.txt
           fi

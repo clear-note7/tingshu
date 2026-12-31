@@ -325,7 +325,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         refreshEngineSpinner()
         populateEdgeVoiceSpinner()
-        setStatus("就绪 · 微软云端 Yunyi Multilingual (联网原声，顶部引擎可切纯离线)")
+        setStatus("就绪 · 微软云端 Yunyi Multilingual (免密钥联网版，点试听即可播报)")
 
         // Initialize Android TTS in background to discover installed MultiTTS/system engines
         initAndroidTts(null)
@@ -496,9 +496,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.20"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.21"
         } catch (_: Exception) {
-            "1.0.20"
+            "1.0.21"
         }
         tvVersion.text = "v$ver"
     }
@@ -1160,7 +1160,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (status != TextToSpeech.SUCCESS) {
             ttsReady = false
             if (!usingEdgeOnline && !usingSherpaBuiltin) {
-                setStatus("所选系统 TTS 引擎不可用，请切换回微软云端或内置离线引擎")
+                setStatus("所选系统 TTS 引擎不可用，请切换回微软云端引擎")
             }
             return
         }
@@ -1624,7 +1624,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         isSpeaking = false
                         ttsPaused = ttsCharOffset in 1 until fullText.length
                         updateSpeakButton()
-                        setStatus(e.message ?: "微软云端朗读中断，请检查网络或切换离线引擎")
+                        setStatus(e.message ?: "微软云端朗读中断，请检查网络或代理设置")
                     }
                 }
             } finally {

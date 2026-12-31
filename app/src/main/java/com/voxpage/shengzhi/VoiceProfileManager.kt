@@ -83,7 +83,7 @@ object VoiceProfileManager {
         bundledModels: List<SherpaModelManifest>
     ): List<Pair<String, String?>> {
         val result = mutableListOf<Pair<String, String?>>()
-        result.add("微软云端 · Yunyi Multilingual (联网原声)" to ENGINE_EDGE_ONLINE)
+        result.add("微软云端 · Yunyi Multilingual (免注册联网)" to ENGINE_EDGE_ONLINE)
         for (m in bundledModels) {
             result.add(m.displayName to "$ENGINE_SHERPA_PREFIX${m.modelId}")
         }
