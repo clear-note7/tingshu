@@ -5,3 +5,7 @@
 # Keep Sherpa-ONNX JNI classes
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -dontwarn com.k2fsa.sherpa.onnx.**
+
+# OkHttp
+-dontwarn okhttp3.**
+-dontwarn okio.**

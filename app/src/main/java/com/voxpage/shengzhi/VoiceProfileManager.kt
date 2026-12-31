@@ -41,6 +41,7 @@ data class ResolvedSpeakParams(
 
 object VoiceProfileManager {
 
+    const val ENGINE_EDGE_ONLINE = "__EDGE_ONLINE_TTS__"
     const val ENGINE_SHERPA_PREFIX = "__SHERPA_MODEL__:"
 
     private var lastAndroidDialogueFemale = false
@@ -82,6 +83,7 @@ object VoiceProfileManager {
         bundledModels: List<SherpaModelManifest>
     ): List<Pair<String, String?>> {
         val result = mutableListOf<Pair<String, String?>>()
+        result.add("微软云端 · Yunyi Multilingual (联网原声)" to ENGINE_EDGE_ONLINE)
         for (m in bundledModels) {
             result.add(m.displayName to "$ENGINE_SHERPA_PREFIX${m.modelId}")
         }

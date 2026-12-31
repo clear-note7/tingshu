@@ -137,7 +137,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnExportTxt: TextView
     private lateinit var btnExportPdf: TextView
 
-    // Built-in Sherpa-ONNX Neural TTS engine
+    // Built-in Microsoft Edge Online Cloud Neural TTS engine (Yunyi Multilingual #1)
+    private lateinit var edgeOnlineEngine: EdgeOnlineTtsEngine
+    private val edgeVoiceOptions = EdgeOnlineTtsEngine.buildVoiceOptions()
+    private var usingEdgeOnline = true
+    private var selectedEdgeVoice: EdgeVoiceOption = edgeVoiceOptions.first()
+
+    // Built-in Sherpa-ONNX Neural TTS engine (100% offline)
     private lateinit var sherpaEngine: SherpaTtsEngine
     private var bundledModels: List<SherpaModelManifest> = emptyList()
     private var hasBundledSherpa = false
@@ -222,6 +228,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var isDictating = false
     private var isRecognizingFile = false
     private var audioDecodeThread: Thread? = null
+    private var livePartialStart = -1
+    private var livePartialLength = 0
 
     // Audio Player state
     private var mediaPlayer: MediaPlayer? = null
@@ -286,12 +294,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(R.layout.activity_main)
 
         PdfHelper.init(this)
+        edgeOnlineEngine = EdgeOnlineTtsEngine()
         sherpaEngine = SherpaTtsEngine(this)
         bundledModels = sherpaEngine.discoverBundledModels()
         hasBundledSherpa = bundledModels.isNotEmpty()
-        usingSherpaBuiltin = hasBundledSherpa
         activeSherpaModelId = bundledModels.firstOrNull()?.modelId
-        selectedEnginePackage = activeSherpaModelId?.let { "${VoiceProfileManager.ENGINE_SHERPA_PREFIX}$it" }
+
+        // Default to Microsoft Cloud Online Engine (Yunyi Multilingual #1); offline engines 1-tap switchable anytime
+        usingEdgeOnline = true
+        usingSherpaBuiltin = false
+        selectedEnginePackage = VoiceProfileManager.ENGINE_EDGE_ONLINE
 
         bindViews()
         setupVersionBadge()
@@ -301,13 +313,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setupEditorAndExports()
         setupTapToPlayAndFastScroll()
 
-        // Initialize Android TTS (also discovers installed MultiTTS/system engines)
-        initAndroidTts(null)
+        refreshEngineSpinner()
+        populateEdgeVoiceSpinner()
+        setStatus("就绪 · 微软云端 Yunyi Multilingual (联网原声，顶部引擎可切纯离线)")
 
-        // Load primary bundled neural model asynchronously & pre-warm for instant playback
-        if (hasBundledSherpa && activeSherpaModelId != null) {
-            loadBundledSherpaModel(activeSherpaModelId!!)
-        }
+        // Initialize Android TTS in background to discover installed MultiTTS/system engines
+        initAndroidTts(null)
     }
 
     private fun initAndroidTts(enginePackage: String?) {
@@ -475,9 +486,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupVersionBadge() {
         val ver = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.16"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.18"
         } catch (_: Exception) {
-            "1.0.16"
+            "1.0.18"
         }
         tvVersion.text = "v$ver"
     }
@@ -515,7 +526,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         tabDocToAudio.setOnClickListener { selectTab(true) }
-        tabAudioToDoc.setOnClickListener { selectTab(false) }
+        tabAudioToDoc.setOnClickListener {
+            selectTab(false)
+            prewarmSpeechRecognizer()
+        }
         btnTogglePanel.setOnClickListener {
             isPanelCollapsed = !isPanelCollapsed
             applyPanelVisibility()
@@ -547,6 +561,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         btnClear.setOnClickListener {
             resetSpeakingPosition()
+            livePartialStart = -1
+            livePartialLength = 0
             etTitle.setText("")
             etContent.setText("")
             setStatus("已清空文本")
@@ -583,7 +599,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {
-                if (isSpeaking && !usingSherpaBuiltin) {
+                if (isSpeaking && (usingEdgeOnline || !usingSherpaBuiltin)) {
                     startSpeaking(getCurrentTtsOffset(etContent.text.length))
                 }
             }
@@ -653,7 +669,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun isActiveVoiceEngineReady(): Boolean {
-        return if (usingSherpaBuiltin) sherpaEngine.isReady else (ttsReady && tts != null)
+        return when {
+            usingEdgeOnline -> true
+            usingSherpaBuiltin -> sherpaEngine.isReady
+            else -> ttsReady && tts != null
+        }
     }
 
     private fun setupAudioToDocControls() {
@@ -965,17 +985,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             res.onSuccess { manifest ->
                 activeSherpaModelId = manifest.modelId
+                usingEdgeOnline = false
                 usingSherpaBuiltin = true
                 selectedEnginePackage = "${VoiceProfileManager.ENGINE_SHERPA_PREFIX}${manifest.modelId}"
                 refreshEngineSpinner()
                 populateSherpaVoiceSpinner()
                 setBusy(false, "就绪 · ${manifest.displayName}（${sherpaEngine.numSpeakers} 音色 · ${sherpaEngine.sampleRate}Hz）")
             }.onFailure { err ->
+                usingEdgeOnline = false
                 usingSherpaBuiltin = false
                 selectedEnginePackage = null
                 refreshEngineSpinner()
                 populateAndroidVoiceSpinner()
-                setBusy(false, "内置神经网络加载失败（${err.message}），已切回本机 TTS 引擎")
+                setBusy(false, "内置离线神经网络加载失败（${err.message}），已切回本机 TTS 引擎")
             }
         }
     }
@@ -994,10 +1016,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerEngine.adapter = adapter
 
-        val targetPkg = if (usingSherpaBuiltin && activeSherpaModelId != null) {
-            "${VoiceProfileManager.ENGINE_SHERPA_PREFIX}$activeSherpaModelId"
-        } else {
-            selectedEnginePackage
+        val targetPkg = when {
+            usingEdgeOnline -> VoiceProfileManager.ENGINE_EDGE_ONLINE
+            usingSherpaBuiltin && activeSherpaModelId != null ->
+                "${VoiceProfileManager.ENGINE_SHERPA_PREFIX}$activeSherpaModelId"
+            else -> selectedEnginePackage
         }
         val idx = engineChoices.indexOfFirst { it.second == targetPkg }.coerceAtLeast(0)
         spinnerEngine.setSelection(idx)
@@ -1009,29 +1032,67 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
                 val chosenPkg = engineChoices[pos].second
                 val chosenLabel = engineChoices[pos].first
-                if (chosenPkg != null && chosenPkg.startsWith(VoiceProfileManager.ENGINE_SHERPA_PREFIX)) {
-                    val targetModelId = chosenPkg.removePrefix(VoiceProfileManager.ENGINE_SHERPA_PREFIX)
-                    if (!usingSherpaBuiltin || activeSherpaModelId != targetModelId || !sherpaEngine.isReady) {
-                        if (isSpeaking) pauseSpeaking()
-                        usingSherpaBuiltin = true
-                        activeSherpaModelId = targetModelId
-                        selectedEnginePackage = chosenPkg
-                        loadBundledSherpaModel(targetModelId)
+                when {
+                    chosenPkg == VoiceProfileManager.ENGINE_EDGE_ONLINE -> {
+                        if (!usingEdgeOnline) {
+                            if (isSpeaking) pauseSpeaking()
+                            usingEdgeOnline = true
+                            usingSherpaBuiltin = false
+                            selectedEnginePackage = VoiceProfileManager.ENGINE_EDGE_ONLINE
+                            populateEdgeVoiceSpinner()
+                            setStatus("已切换到 $chosenLabel（共 ${edgeVoiceOptions.size} 个微软神经音色）")
+                        }
                     }
-                } else {
-                    val wasSherpa = usingSherpaBuiltin
-                    if (wasSherpa || chosenPkg != selectedEnginePackage) {
-                        if (isSpeaking) pauseSpeaking()
-                        usingSherpaBuiltin = false
-                        selectedEnginePackage = chosenPkg
-                        setStatus("正在连接本地引擎：$chosenLabel…")
-                        initAndroidTts(chosenPkg)
+                    chosenPkg != null && chosenPkg.startsWith(VoiceProfileManager.ENGINE_SHERPA_PREFIX) -> {
+                        val targetModelId = chosenPkg.removePrefix(VoiceProfileManager.ENGINE_SHERPA_PREFIX)
+                        if (usingEdgeOnline || !usingSherpaBuiltin || activeSherpaModelId != targetModelId || !sherpaEngine.isReady) {
+                            if (isSpeaking) pauseSpeaking()
+                            usingEdgeOnline = false
+                            usingSherpaBuiltin = true
+                            activeSherpaModelId = targetModelId
+                            selectedEnginePackage = chosenPkg
+                            loadBundledSherpaModel(targetModelId)
+                        }
+                    }
+                    else -> {
+                        val wasCustom = usingEdgeOnline || usingSherpaBuiltin
+                        if (wasCustom || chosenPkg != selectedEnginePackage) {
+                            if (isSpeaking) pauseSpeaking()
+                            usingEdgeOnline = false
+                            usingSherpaBuiltin = false
+                            selectedEnginePackage = chosenPkg
+                            setStatus("正在连接本地引擎：$chosenLabel…")
+                            initAndroidTts(chosenPkg)
+                        }
                     }
                 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         suppressEngineSelect = false
+    }
+
+    private fun populateEdgeVoiceSpinner() {
+        val adapter = ArrayAdapter(
+            this,
+            R.layout.item_spinner_selected,
+            edgeVoiceOptions.map { it.displayName }
+        )
+        adapter.setDropDownViewResource(R.layout.item_spinner_dropdown)
+        spinnerVoice.adapter = adapter
+        val curIdx = edgeVoiceOptions.indexOfFirst { it.displayName == selectedEdgeVoice.displayName }.coerceAtLeast(0)
+        spinnerVoice.setSelection(curIdx)
+        selectedEdgeVoice = edgeVoiceOptions[curIdx]
+        spinnerVoice.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!usingEdgeOnline) return
+                selectedEdgeVoice = edgeVoiceOptions[pos]
+                if (isSpeaking) {
+                    startSpeaking(getCurrentTtsOffset(etContent.text.length))
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
     }
 
     private fun populateSherpaVoiceSpinner() {
@@ -1050,7 +1111,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         selectedSherpaSpeaker = options[defaultIdx]
         spinnerVoice.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (!usingSherpaBuiltin) return
+                if (usingEdgeOnline || !usingSherpaBuiltin) return
                 selectedSherpaSpeaker = options[pos]
                 if (isSpeaking) {
                     startSpeaking(getCurrentTtsOffset(etContent.text.length))
@@ -1073,7 +1134,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         selectedAndroidPreset = androidVoicePresets.first()
         spinnerVoice.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (usingSherpaBuiltin) return
+                if (usingEdgeOnline || usingSherpaBuiltin) return
                 selectedAndroidPreset = androidVoicePresets[pos]
                 if (isSpeaking) {
                     startSpeaking(getCurrentTtsOffset(etContent.text.length))
@@ -1088,14 +1149,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             ttsReady = false
-            if (!usingSherpaBuiltin) {
-                setStatus("所选系统 TTS 引擎不可用，请切换回内置神经网络引擎或检查手机设置")
+            if (!usingEdgeOnline && !usingSherpaBuiltin) {
+                setStatus("所选系统 TTS 引擎不可用，请切换回微软云端或内置离线引擎")
             }
             return
         }
         ttsReady = true
         refreshEngineSpinner()
-        if (!usingSherpaBuiltin) {
+        if (!usingEdgeOnline && !usingSherpaBuiltin) {
             populateAndroidVoiceSpinner()
             val curLabel = engineChoices.firstOrNull { it.second == selectedEnginePackage }?.first ?: "系统引擎"
             val localCount = tts?.let { VoiceProfileManager.getOfflineVoices(it).size } ?: 0
@@ -1112,10 +1173,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     )
 
     private fun isMultiRoleActive(): Boolean {
-        return if (usingSherpaBuiltin) {
-            selectedSherpaSpeaker?.isMultiRole == true
-        } else {
-            selectedAndroidPreset.isMultiRole
+        return when {
+            usingEdgeOnline -> selectedEdgeVoice.isMultiRole
+            usingSherpaBuiltin -> selectedSherpaSpeaker?.isMultiRole == true
+            else -> selectedAndroidPreset.isMultiRole
         }
     }
 
@@ -1225,7 +1286,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun getCurrentTtsOffset(fullLen: Int): Int {
         if (fullLen <= 0) return 0
         if (!isSpeaking) return ttsCharOffset.coerceIn(0, fullLen)
-        if (usingSherpaBuiltin || ttsRangeStartReceived) return ttsCharOffset.coerceIn(0, fullLen)
+        if (usingEdgeOnline || usingSherpaBuiltin || ttsRangeStartReceived) return ttsCharOffset.coerceIn(0, fullLen)
         val elapsedSec = ((SystemClock.elapsedRealtime() - ttsActiveChunkStartTimeMs)
             .coerceAtLeast(0L)) / 1000f
         val estInChunk = (elapsedSec * getEffectiveCharsPerSec()).toInt()
@@ -1256,16 +1317,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             etContent.setText(sample)
             etContent.setSelection(0)
         }
-        val voiceName = if (usingSherpaBuiltin) {
-            selectedSherpaSpeaker?.displayName ?: "内置音色"
-        } else {
-            selectedAndroidPreset.displayName
+        val voiceName = when {
+            usingEdgeOnline -> selectedEdgeVoice.displayName
+            usingSherpaBuiltin -> selectedSherpaSpeaker?.displayName ?: "内置音色"
+            else -> selectedAndroidPreset.displayName
         }
         setStatus("正在试听「$voiceName」· $selectedSampleRate Hz / $selectedBitrateKbps kbps")
-        val chunks = buildIndexedSpeakChunks(sample, 0, maxChunkLen = 36, firstChunkMaxLen = 14)
-        if (usingSherpaBuiltin) {
+        if (usingEdgeOnline) {
+            val chunks = buildIndexedSpeakChunks(sample, 0, maxChunkLen = 80, firstChunkMaxLen = 32)
+            startSpeakingEdgeOnline(sample, chunks)
+        } else if (usingSherpaBuiltin) {
+            val chunks = buildIndexedSpeakChunks(sample, 0, maxChunkLen = 36, firstChunkMaxLen = 14)
             startSpeakingSherpa(sample, chunks)
         } else {
+            val chunks = buildIndexedSpeakChunks(sample, 0, maxChunkLen = 36, firstChunkMaxLen = 14)
             val engine = tts ?: return
             startSpeakingAndroidTts(engine, sample, chunks)
         }
@@ -1290,10 +1355,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             startPos = 0
         }
 
-        val chunks = buildIndexedSpeakChunks(fullText, startPos)
+        val chunks = if (usingEdgeOnline) {
+            buildIndexedSpeakChunks(fullText, startPos, maxChunkLen = 120, firstChunkMaxLen = 32)
+        } else {
+            buildIndexedSpeakChunks(fullText, startPos)
+        }
         if (chunks.isEmpty()) return
 
-        if (usingSherpaBuiltin) {
+        if (usingEdgeOnline) {
+            startSpeakingEdgeOnline(fullText, chunks)
+        } else if (usingSherpaBuiltin) {
             if (!sherpaEngine.isReady) {
                 toast("内置神经网络模型正在加载，请稍等几秒")
                 return
@@ -1341,6 +1412,217 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 track.stop()
                 track.release()
             } catch (_: Exception) {}
+        }
+    }
+
+    private fun resolveEdgeVoiceParams(
+        chunkText: String,
+        prevContext: String
+    ): Pair<TtsAudioExporter.EdgeChunkVoiceParams, String> {
+        val voiceOpt = selectedEdgeVoice
+        val (shortName, locale, roleLabel) = if (voiceOpt.isMultiRole) {
+            edgeOnlineEngine.resolveMultiRoleVoice(chunkText, prevContext)
+        } else {
+            Triple(voiceOpt.shortName, voiceOpt.locale, voiceOpt.displayName)
+        }
+        val (effRate, effPitch) = VoiceProfileManager.computeEmotionProsody(
+            emotion = selectedEmotion,
+            emotionIntensity = emotionIntensity,
+            userRate = speechRate,
+            userPitch = speechPitch,
+            segmentText = chunkText,
+            preserveNeuralTones = true
+        )
+        return Pair(
+            TtsAudioExporter.EdgeChunkVoiceParams(
+                voiceShortName = shortName,
+                locale = locale,
+                speed = effRate,
+                pitch = effPitch
+            ),
+            roleLabel
+        )
+    }
+
+    private fun startSpeakingEdgeOnline(fullText: String, chunks: List<IndexedSpeakChunk>) {
+        stopSherpaPlayback()
+        tts?.stop()
+
+        val mySession = ++ttsSessionId
+        ttsCharOffset = chunks.first().startOffset
+        isSpeaking = true
+        ttsPaused = false
+        updateSpeakButton()
+
+        sherpaPlayJob = uiScope.launch(Dispatchers.IO) {
+            var track: AudioTrack? = null
+            var currentOutRate = 0
+            try {
+                fun fetchChunkAsync(index: Int) = async(Dispatchers.IO) {
+                    val ch = chunks[index]
+                    val prev = if (index > 0) chunks[index - 1].text else {
+                        fullText.substring((ch.startOffset - 40).coerceAtLeast(0), ch.startOffset)
+                    }
+                    val (params, roleLabel) = resolveEdgeVoiceParams(ch.text, prev)
+                    val audio = edgeOnlineEngine.synthesizeToPcm(
+                        text = ch.text,
+                        voiceShortName = params.voiceShortName,
+                        locale = params.locale,
+                        speed = params.speed,
+                        pitch = params.pitch
+                    )
+                    Pair(audio, roleLabel)
+                }
+
+                var currentDeferred = fetchChunkAsync(0)
+                var minBufBytes = 4096
+
+                for (idx in chunks.indices) {
+                    if (!isActive || mySession != ttsSessionId) break
+                    val chunk = chunks[idx]
+
+                    withContext(Dispatchers.Main) {
+                        if (mySession == ttsSessionId) {
+                            val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
+                                .toInt().coerceIn(0, 100)
+                            setStatus("正在请求微软云端合成（$pct%，第 ${chunk.startOffset}/${fullText.length} 字）…")
+                        }
+                    }
+
+                    val (audio, roleLabel) = currentDeferred.await()
+                    if (!isActive || mySession != ttsSessionId) break
+
+                    val nextDeferred = if (idx + 1 < chunks.size) fetchChunkAsync(idx + 1) else null
+
+                    val outRate = audio.sampleRate.coerceAtLeast(16000)
+                    if (track == null || currentOutRate != outRate) {
+                        track?.let { old ->
+                            try {
+                                old.stop()
+                                old.release()
+                            } catch (_: Exception) {}
+                        }
+                        minBufBytes = AudioTrack.getMinBufferSize(
+                            outRate,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT
+                        ).coerceAtLeast(4096)
+                        val created = AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(outRate)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(minBufBytes * 4)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+                        track = created
+                        activeAudioTrack = created
+                        currentOutRate = outRate
+                        created.play()
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        if (mySession == ttsSessionId) {
+                            val pct = ((chunk.startOffset * 100f) / fullText.length.coerceAtLeast(1))
+                                .toInt().coerceIn(0, 100)
+                            val roleTag = if (isMultiRoleActive()) " · $roleLabel" else ""
+                            setStatus("微软云端朗读（$pct%，第 ${chunk.startOffset}/${fullText.length} 字$roleTag）")
+                        }
+                    }
+
+                    val trimmedChunk = chunk.text.trimEnd()
+                    val endsWithParagraph = chunk.text.endsWith("\n")
+                    val endsWithSentence = trimmedChunk.endsWith("。") || trimmedChunk.endsWith("！") ||
+                        trimmedChunk.endsWith("？") || trimmedChunk.endsWith(".") ||
+                        trimmedChunk.endsWith("!") || trimmedChunk.endsWith("?")
+                    val pauseMs = when {
+                        endsWithParagraph -> 360
+                        endsWithSentence -> 220
+                        else -> 40
+                    }
+                    val silenceSamples = (outRate * pauseMs) / 1000
+                    val pcmIn = audio.pcm
+                    val totalSamples = pcmIn.size + silenceSamples
+                    val pcm = if (silenceSamples > 0) {
+                        ShortArray(totalSamples).also { dst ->
+                            System.arraycopy(pcmIn, 0, dst, 0, pcmIn.size)
+                        }
+                    } else {
+                        pcmIn
+                    }
+
+                    val chunkDurSec = pcmIn.size.toFloat() / outRate.coerceAtLeast(8000)
+                    val spokenChars = chunk.text.trim().length
+                    if (spokenChars >= 10 && chunkDurSec >= 0.8f) {
+                        val obsBase = (spokenChars / chunkDurSec) / speechRate.coerceAtLeast(0.5f)
+                        if (obsBase in 2.0f..10.0f) {
+                            ttsBaseCharsPerSec = ttsBaseCharsPerSec * 0.6f + obsBase * 0.4f
+                        }
+                    }
+
+                    val activeTrack = track!!
+                    val step = 2048
+                    var offset = 0
+                    while (offset < totalSamples && isActive && mySession == ttsSessionId) {
+                        val count = minOf(step, totalSamples - offset)
+                        activeTrack.write(pcm, offset, count)
+                        offset += count
+                        val frac = offset.toFloat() / totalSamples.coerceAtLeast(1)
+                        ttsCharOffset = (chunk.startOffset + (chunk.text.length * frac).toInt())
+                            .coerceIn(chunk.startOffset, chunk.endOffset)
+                    }
+
+                    if (isActive && mySession == ttsSessionId) {
+                        ttsCharOffset = chunk.endOffset
+                    }
+                    if (nextDeferred != null) {
+                        currentDeferred = nextDeferred
+                    }
+                }
+
+                if (isActive && mySession == ttsSessionId) {
+                    val estTailMs = ((minBufBytes / 2.0) / currentOutRate.coerceAtLeast(8000) * 1000.0)
+                        .toLong().coerceIn(220L, 1200L)
+                    kotlinx.coroutines.delay(estTailMs)
+                    withContext(Dispatchers.Main) {
+                        if (mySession == ttsSessionId) {
+                            isSpeaking = false
+                            ttsPaused = false
+                            ttsCharOffset = 0
+                            updateSpeakButton()
+                            setStatus("朗读完成（100%）")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (mySession == ttsSessionId && e !is kotlinx.coroutines.CancellationException) {
+                    withContext(Dispatchers.Main) {
+                        isSpeaking = false
+                        ttsPaused = ttsCharOffset in 1 until fullText.length
+                        updateSpeakButton()
+                        setStatus(e.message ?: "微软云端朗读中断，请检查网络或切换离线引擎")
+                    }
+                }
+            } finally {
+                if (activeAudioTrack === track) {
+                    activeAudioTrack = null
+                }
+                if (track != null) {
+                    try {
+                        track.stop()
+                        track.release()
+                    } catch (_: Exception) {}
+                }
+            }
         }
     }
 
@@ -1906,7 +2188,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         uiScope.launch {
             try {
-                if (usingSherpaBuiltin && sherpaEngine.isReady) {
+                if (usingEdgeOnline) {
+                    val voiceSnap = selectedEdgeVoice
+                    val emotionSnap = selectedEmotion
+                    val intensitySnap = emotionIntensity
+                    val rateSnap = speechRate
+                    val pitchSnap = speechPitch
+                    TtsAudioExporter.exportEdgeToWav(
+                        context = this@MainActivity,
+                        edgeEngine = edgeOnlineEngine,
+                        text = text,
+                        outputUri = uri,
+                        targetSampleRate = targetRate,
+                        resolveChunk = { chunk, prevChunk ->
+                            val (shortName, locale, _) = if (voiceSnap.isMultiRole) {
+                                edgeOnlineEngine.resolveMultiRoleVoice(chunk, prevChunk)
+                            } else {
+                                Triple(voiceSnap.shortName, voiceSnap.locale, voiceSnap.displayName)
+                            }
+                            val (effRate, effPitch) = VoiceProfileManager.computeEmotionProsody(
+                                emotion = emotionSnap,
+                                emotionIntensity = intensitySnap,
+                                userRate = rateSnap,
+                                userPitch = pitchSnap,
+                                segmentText = chunk,
+                                preserveNeuralTones = true
+                            )
+                            TtsAudioExporter.EdgeChunkVoiceParams(shortName, locale, effRate, effPitch)
+                        }
+                    ) { cur, total ->
+                        val pct = ((cur * 100f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                        progressWavExport.progress = pct
+                        tvWavPercent.text = "WAV 导出 $pct% ($cur/$total)"
+                        setStatus("微软云端正在合成 WAV（$rateLabel · $pct%，第 $cur/$total 段）…")
+                    }
+                } else if (usingSherpaBuiltin && sherpaEngine.isReady) {
                     TtsAudioExporter.exportSherpaToWav(
                         context = this@MainActivity,
                         sherpa = sherpaEngine,
@@ -1966,7 +2282,46 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         uiScope.launch {
             try {
-                if (usingSherpaBuiltin && sherpaEngine.isReady) {
+                if (usingEdgeOnline) {
+                    val voiceSnap = selectedEdgeVoice
+                    val emotionSnap = selectedEmotion
+                    val intensitySnap = emotionIntensity
+                    val rateSnap = speechRate
+                    val pitchSnap = speechPitch
+                    TtsAudioExporter.exportEdgeToM4a(
+                        context = this@MainActivity,
+                        edgeEngine = edgeOnlineEngine,
+                        text = text,
+                        outputUri = uri,
+                        targetSampleRate = sampleRate,
+                        bitrateKbps = bitrateKbps,
+                        resolveChunk = { chunk, prevChunk ->
+                            val (shortName, locale, _) = if (voiceSnap.isMultiRole) {
+                                edgeOnlineEngine.resolveMultiRoleVoice(chunk, prevChunk)
+                            } else {
+                                Triple(voiceSnap.shortName, voiceSnap.locale, voiceSnap.displayName)
+                            }
+                            val (effRate, effPitch) = VoiceProfileManager.computeEmotionProsody(
+                                emotion = emotionSnap,
+                                emotionIntensity = intensitySnap,
+                                userRate = rateSnap,
+                                userPitch = pitchSnap,
+                                segmentText = chunk,
+                                preserveNeuralTones = true
+                            )
+                            TtsAudioExporter.EdgeChunkVoiceParams(shortName, locale, effRate, effPitch)
+                        }
+                    ) { cur, total, phase ->
+                        val pct = if (phase.startsWith("编码")) {
+                            95
+                        } else {
+                            ((cur * 90f) / total.coerceAtLeast(1)).toInt().coerceIn(0, 90)
+                        }
+                        progressWavExport.progress = pct
+                        tvWavPercent.text = "M4A $phase $pct% ($cur/$total)"
+                        setStatus("微软云端正在导出 M4A（${sampleRate}Hz · ${bitrateKbps}kbps · $pct%）…")
+                    }
+                } else if (usingSherpaBuiltin && sherpaEngine.isReady) {
                     TtsAudioExporter.exportSherpaToM4a(
                         context = this@MainActivity,
                         sherpa = sherpaEngine,
@@ -2082,6 +2437,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         mediaPlayer = null
     }
 
+    private fun prewarmSpeechRecognizer() {
+        if (speechRecognizer == null && SpeechRecognizer.isRecognitionAvailable(this)) {
+            try {
+                ensureSpeechRecognizer(forceRecreate = false)
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun checkMicAndDictate() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             toast("当前手机未检测到系统语音识别服务")
@@ -2096,12 +2459,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun ensureSpeechRecognizer(): SpeechRecognizer {
-        speechRecognizer?.destroy()
+    private fun ensureSpeechRecognizer(forceRecreate: Boolean = false): SpeechRecognizer {
+        if (!forceRecreate) {
+            speechRecognizer?.let { return it }
+        }
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {}
         val sr = SpeechRecognizer.createSpeechRecognizer(this)
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                setStatus(if (isRecognizingFile) "正在识别音频轨…" else "正在聆听，请说话…")
+                setStatus(if (isRecognizingFile) "正在高速识别音频轨…" else "正在聆听，请说话…")
             }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
@@ -2109,18 +2477,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             override fun onEndOfSpeech() {}
 
             override fun onError(error: Int) {
+                commitLivePartial()
                 if (isRecognizingFile) {
                     stopFileRecognition()
                     val msg = mapSpeechError(error)
                     setStatus("音频轨识别结束：$msg（如设备不支持文件流识别，可使用播放对照或实时语音听写）")
                     return
                 }
+                val needsRecreate = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                    error == SpeechRecognizer.ERROR_CLIENT ||
+                    error == SpeechRecognizer.ERROR_SERVER
                 if (isDictating && cbContinuous.isChecked &&
-                    (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                    (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
                 ) {
-                    mainHandler.postDelayed({ if (isDictating) launchMicListen() }, 250)
+                    val delayMs = if (needsRecreate) 120L else 60L
+                    mainHandler.postDelayed({
+                        if (isDictating) launchMicListen(forceRecreate = needsRecreate)
+                    }, delayMs)
                 } else {
                     stopVoiceDictation()
+                    if (needsRecreate) {
+                        try { speechRecognizer?.destroy() } catch (_: Exception) {}
+                        speechRecognizer = null
+                    }
                     setStatus("语音识别停止：${mapSpeechError(error)}")
                 }
             }
@@ -2129,13 +2510,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val text = list?.firstOrNull()?.trim().orEmpty()
                 if (text.isNotEmpty()) {
-                    appendTranscribedText(text)
+                    finalizeTranscribedText(text)
+                } else {
+                    commitLivePartial()
                 }
                 if (isRecognizingFile) {
                     stopFileRecognition()
                     setStatus("音频轨识别完成")
                 } else if (isDictating && cbContinuous.isChecked) {
-                    mainHandler.postDelayed({ if (isDictating) launchMicListen() }, 200)
+                    // Reuse bound SpeechRecognizer immediately without 200ms teardown/rebind lag
+                    mainHandler.postDelayed({
+                        if (isDictating) launchMicListen(forceRecreate = false)
+                    }, 40L)
                 } else {
                     stopVoiceDictation()
                     setStatus("语音转文字完成")
@@ -2149,7 +2535,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     ?.trim()
                     .orEmpty()
                 if (partial.isNotEmpty()) {
-                    setStatus("识别中：$partial")
+                    updateLivePartialText(partial)
+                    setStatus("实时识别中：$partial")
                 }
             }
 
@@ -2162,24 +2549,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun startVoiceDictation() {
         stopFileRecognition()
         isDictating = true
+        livePartialStart = -1
+        livePartialLength = 0
         btnDictate.text = "停止听写"
         btnDictate.setBackgroundResource(R.drawable.bg_danger_btn)
-        launchMicListen()
+        launchMicListen(forceRecreate = false)
     }
 
-    private fun launchMicListen() {
-        val sr = ensureSpeechRecognizer()
+    private fun launchMicListen(forceRecreate: Boolean = false) {
+        val sr = ensureSpeechRecognizer(forceRecreate = forceRecreate)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.CHINA.toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
         }
         sr.startListening(intent)
     }
 
     private fun stopVoiceDictation() {
         isDictating = false
+        commitLivePartial()
         btnDictate.text = "实时语音转文字"
         btnDictate.setBackgroundResource(R.drawable.bg_primary_btn)
         try {
@@ -2201,14 +2595,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         stopVoiceDictation()
         isRecognizingFile = true
+        livePartialStart = -1
+        livePartialLength = 0
         btnRecognizeFile.text = "停止识别"
-        setBusy(true, "正在解码音频并送入系统离线语音识别…")
+        setBusy(true, "正在高速解码音频并实时识别…")
 
         try {
-            val sr = ensureSpeechRecognizer()
+            // Fresh recognizer session for Android 13+ EXTRA_AUDIO_SOURCE pipe
+            val sr = ensureSpeechRecognizer(forceRecreate = true)
             val (intent, thread) = AudioFileTranscriber.createAudioStreamIntent(
                 context = this,
                 audioUri = uri,
+                onProgress = { pct, curMs, totMs ->
+                    runOnUiThread {
+                        if (isRecognizingFile) {
+                            setStatus("正在高速识别音频轨（$pct% · ${formatMs(curMs)} / ${formatMs(totMs)}）")
+                        }
+                    }
+                },
                 onDecodeError = { err ->
                     runOnUiThread {
                         if (isRecognizingFile) {
@@ -2228,6 +2632,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun stopFileRecognition() {
         isRecognizingFile = false
+        commitLivePartial()
         btnRecognizeFile.text = "识别音频轨"
         setBusy(false, tvStatus.text.toString())
         try {
@@ -2236,6 +2641,48 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             speechRecognizer?.stopListening()
             speechRecognizer?.cancel()
         } catch (_: Exception) {}
+    }
+
+    private fun updateLivePartialText(partial: String) {
+        val editable = etContent.text ?: return
+        if (livePartialStart < 0 || livePartialStart > editable.length) {
+            val prefix = if (cbTimestamp.isChecked) {
+                val now = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                "[$now] "
+            } else {
+                ""
+            }
+            val joiner = if (editable.isEmpty() || editable.endsWith("\n")) "" else "\n"
+            if (joiner.isNotEmpty() || prefix.isNotEmpty()) {
+                editable.append("$joiner$prefix")
+            }
+            livePartialStart = editable.length
+            editable.append(partial)
+            livePartialLength = partial.length
+        } else {
+            val end = (livePartialStart + livePartialLength).coerceAtMost(editable.length)
+            editable.replace(livePartialStart, end, partial)
+            livePartialLength = partial.length
+        }
+        etContent.setSelection(editable.length)
+    }
+
+    private fun finalizeTranscribedText(segment: String) {
+        val editable = etContent.text ?: return
+        if (livePartialStart >= 0 && livePartialStart <= editable.length) {
+            val end = (livePartialStart + livePartialLength).coerceAtMost(editable.length)
+            editable.replace(livePartialStart, end, segment)
+            livePartialStart = -1
+            livePartialLength = 0
+            etContent.setSelection(editable.length)
+        } else {
+            appendTranscribedText(segment)
+        }
+    }
+
+    private fun commitLivePartial() {
+        livePartialStart = -1
+        livePartialLength = 0
     }
 
     private fun appendTranscribedText(segment: String) {
@@ -2308,6 +2755,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         mainHandler.removeCallbacks(wavTimerRunnable)
         mainHandler.removeCallbacks(hideFastScrollRunnable)
         stopSherpaPlayback()
+        edgeOnlineEngine.shutdown()
         sherpaEngine.release()
         stopVoiceDictation()
         stopFileRecognition()
